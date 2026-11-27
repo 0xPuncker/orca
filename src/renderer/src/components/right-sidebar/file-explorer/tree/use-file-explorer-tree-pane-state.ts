@@ -37,6 +37,8 @@ type UseFileExplorerTreePaneStateParams = {
   activeRepo: Repo | null
   worktreePath: string | null
   visibleFilesWorktreePath: string | null
+  /** Where the watch listens: stays set while a Files search covers the tree. */
+  listeningFilesWorktreePath: string | null
   displayRootPath: string | null
   effectiveExpanded: Set<string>
   expanded: Set<string>
@@ -76,6 +78,7 @@ export function useFileExplorerTreePaneState({
   activeRepo,
   worktreePath,
   visibleFilesWorktreePath,
+  listeningFilesWorktreePath,
   displayRootPath,
   effectiveExpanded,
   expanded,
@@ -196,7 +199,7 @@ export function useFileExplorerTreePaneState({
   })
 
   useFileExplorerWatch({
-    worktreePath: visibleFilesWorktreePath,
+    worktreePath: listeningFilesWorktreePath,
     activeWorktreeId,
     dirCache,
     setDirCache,
@@ -204,6 +207,11 @@ export function useFileExplorerTreePaneState({
     setSelectedPath: setSingleSelectedPath,
     refreshDir,
     refreshTree,
+    getCacheOwner: tree.getCacheOwner,
+    getLoadSession: tree.getLoadSession,
+    hasUnverifiedRestore: tree.hasUnverifiedRestore,
+    invalidateDirLoads: tree.invalidateDirLoads,
+    subscribeRestoreSettled: tree.subscribeRestoreSettled,
     inlineInput: inlineInputState.inlineInput,
     dragSourcePath: dragDrop.dragSourcePath,
     isNativeDragOver: dragDrop.isNativeDragOver,
