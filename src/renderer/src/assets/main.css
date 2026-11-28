@@ -2556,6 +2556,26 @@ html.native-shell .app-layout {
   animation: agent-spinner-rotate 86400s steps(1036800, end) infinite;
 }
 
+/* Native OS-compositor spinner (CoreAnimation / DirectComposition / Linux Viz) on Stably Electron. */
+.native-loader-spin {
+  contain: strict;
+  will-change: transform;
+  opacity: 0.9962;
+}
+
+.native-loader-spin[data-animation-offscreen] {
+  opacity: 1;
+}
+
+.native-loader-grid-cell {
+  contain: strict;
+  will-change: transform;
+}
+
+.native-loader-grid[data-animation-offscreen] .native-loader-grid-cell {
+  opacity: 1 !important;
+}
+
 /* The rings' cadence and clock: a smooth spin made the GPU present every refresh; these steps land on the rings' frames. */
 .loading-spinner {
   animation: agent-spinner-rotate 86400s steps(1036800, end) infinite;
@@ -2610,6 +2630,10 @@ html.native-shell .app-layout {
   .animate-pulse,
   .worker-dock-dot-grid > * {
     animation: none;
+  }
+  .native-loader-spin,
+  .native-loader-grid .native-loader-grid-cell {
+    opacity: 1 !important;
   }
 }
 
