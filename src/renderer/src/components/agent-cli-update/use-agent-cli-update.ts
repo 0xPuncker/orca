@@ -20,8 +20,9 @@ import type { RuntimeClientTarget } from '../../../../shared/remote-runtime/host
 export type AgentCliUpdateView = {
   /** Set while the user's own CLI on this host is behind its latest release. */
   update: AgentCliUpdate | null
-  run: Exclude<AgentCliUpdateRun, { phase: 'verified' }> | null
+  run: Exclude<AgentCliUpdateRun, { phase: 'verified' | 'legacy-complete' }> | null
   canStart: boolean
+  check?: () => Promise<void>
   /** The one update action every entry point shares; resolves true once the CLI is current. */
   start: () => Promise<boolean>
   /** Opens the failed run's dialog; its Try again calls `tryAgain`, else `start`. */
@@ -39,7 +40,8 @@ export function useAgentCliUpdate(
   const online = useAppStore((s) => key !== null && agentCliUpdateHostOnline(s, key))
   const update = (supported && host?.updates.find((entry) => entry.agent === supported)) || null
   const recorded = (supported && host?.runs[supported]) || null
-  const run = recorded?.phase === 'verified' ? null : recorded
+  const run =
+    recorded?.phase === 'verified' || recorded?.phase === 'legacy-complete' ? null : recorded
   const start = useCallback(() => {
     const state = useAppStore.getState()
     if (key === null || !supported || !agentCliUpdateHostOnline(state, key)) {
@@ -63,11 +65,19 @@ export function useAgentCliUpdate(
     },
     [key, supported, start]
   )
+  const check = useCallback(
+    () =>
+      key === null
+        ? Promise.resolve()
+        : useAppStore.getState().checkAgentCliUpdatesOnOpen(agentCliUpdateHostTarget(key), true),
+    [key]
+  )
   return {
     update,
     run,
     canStart: !!supported && online && agentCliUpdateStartable({ agent: supported, update, run }),
     start,
-    openFailure
+    openFailure,
+    ...(run?.phase === 'failed' && (run.unknown || run.blocked) ? { check } : {})
   }
 }

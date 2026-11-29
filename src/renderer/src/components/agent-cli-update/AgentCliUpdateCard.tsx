@@ -110,9 +110,24 @@ export function AgentCliUpdateCard(): React.JSX.Element | null {
       phases[index] === 'failed' && row && online(target.hostKey) && agentCliUpdateStartable(row)
     )
   })
-  const checkTargets = targets.filter(
-    (_, index) => phases[index] === 'unknown' || phases[index] === 'blocked'
-  )
+  const checkTargets = targets.filter((target, index) => {
+    const phase = phases[index]
+    if (phase === 'unknown' || phase === 'blocked') {
+      return true
+    }
+    if (
+      phase !== 'offline' ||
+      !target.registration ||
+      removed.has(target.hostKey) ||
+      getRuntimeEnvironmentRegistration(target.hostKey) !== target.registration
+    ) {
+      return false
+    }
+    const run = hosts.get(target.hostKey)?.runs[target.agent]
+    return (
+      run?.attempt === target.attempt && run?.phase === 'failed' && (run.unknown || run.blocked)
+    )
+  })
   const visible = session ? !closed : offerRows.length > 0 && wait === 0 && !closed
   const manualOnly =
     view === 'offer' &&
@@ -142,6 +157,15 @@ export function AgentCliUpdateCard(): React.JSX.Element | null {
     []
   )
 
+  const dismissShownOffers = useCallback(() => {
+    const shown = new Set(session?.shownKeys)
+    const keys = rows.flatMap((row) => {
+      const key = agentCliUpdateOfferKey(row)
+      return key && shown.has(key) ? [runOfferKey(row)] : []
+    })
+    setDismissed((previous) => new Set([...previous, ...keys].slice(-256)))
+  }, [rows, session])
+
   useEffect(() => {
     if (!closed || !session || view === 'updating') {
       return
@@ -149,7 +173,9 @@ export function AgentCliUpdateCard(): React.JSX.Element | null {
     if (view === 'failed' && !statusBarVisible) {
       setClosed(false)
     } else {
-      if (view === 'failed') {
+      if (view === 'done') {
+        dismissShownOffers()
+      } else if (view === 'failed') {
         const keys = session.targets.flatMap((target) => {
           const row = rowsByKey.get(agentCliUpdateRowKey(target))
           return row ? [runOfferKey(row)] : []
@@ -159,13 +185,29 @@ export function AgentCliUpdateCard(): React.JSX.Element | null {
       setSession(null)
       setClosed(false)
     }
-  }, [closed, rowsByKey, session, statusBarVisible, view])
+  }, [closed, dismissShownOffers, rowsByKey, session, statusBarVisible, view])
 
   const finishDone = useCallback(() => {
+    dismissShownOffers()
     setSession(null)
-  }, [])
-  const interaction = useAgentCliUpdateCardInteraction(view, visible, detailsOpen, finishDone, () =>
-    setDetailsOpen(false)
+  }, [dismissShownOffers])
+  const primary =
+    view === 'failed'
+      ? retryable.length
+        ? 'retry'
+        : checkTargets.length
+          ? 'check'
+          : null
+      : view === 'offer' && startable.length
+        ? 'update'
+        : null
+  const interaction = useAgentCliUpdateCardInteraction(
+    view,
+    primary,
+    visible,
+    detailsOpen,
+    finishDone,
+    () => setDetailsOpen(false)
   )
 
   if (!visible) {
@@ -173,40 +215,43 @@ export function AgentCliUpdateCard(): React.JSX.Element | null {
   }
 
   const start = (
-    selected: readonly AgentCliUpdateRow[],
+    selected: readonly Pick<AgentCliUpdateRow, 'hostKey' | 'agent'>[],
     previous: readonly RunTarget[] = []
   ): void => {
     const next = new Map(previous.map((target) => [agentCliUpdateRowKey(target), target]))
+    let admitted = false
     for (const row of selected) {
-      if (!row.update) {
+      const started = runAgentCliUpdateRow(row)
+      if (!started) {
         continue
       }
-      runAgentCliUpdateRow(row)
-      const attempt = useAppStore.getState().agentCliUpdates.get(row.hostKey)?.runs[
-        row.agent
-      ]?.attempt
+      admitted = true
+      const { update, attempt } = started
       next.set(agentCliUpdateRowKey(row), {
         hostKey: row.hostKey,
         hostLabel: hostLabels.get(row.hostKey) ?? null,
         agent: row.agent,
-        from: row.update.installedVersion,
-        to: row.update.latestVersion,
+        from: update.installedVersion,
+        to: update.latestVersion,
         attempt,
         registration: row.hostKey ? getRuntimeEnvironmentRegistration(row.hostKey) : undefined
       })
     }
-    if (next.size > 0) {
+    if (admitted) {
       setSession({ shownKeys: session?.shownKeys ?? offerKeys, targets: [...next.values()] })
     }
   }
 
   const close = (later: boolean): void => {
-    if (!later && (session || view === 'updating')) {
-      const shown = new Set(session?.shownKeys)
-      const keys = (session ? rows : busy).flatMap((row) => {
-        const key = agentCliUpdateOfferKey(row)
-        return !session || (key && shown.has(key)) ? [runOfferKey(row)] : []
-      })
+    if (!later && view === 'done') {
+      dismissShownOffers()
+    } else if (!later && (session || view === 'updating')) {
+      const keys = session
+        ? targets.flatMap((target) => {
+            const row = rowsByKey.get(agentCliUpdateRowKey(target))
+            return row && row.run?.attempt === target.attempt ? [runOfferKey(row)] : []
+          })
+        : busy.map(runOfferKey)
       setDismissed((previous) => new Set([...previous, ...keys].slice(-256)))
     }
     if (later) {
@@ -254,12 +299,7 @@ export function AgentCliUpdateCard(): React.JSX.Element | null {
     openAgentCliUpdateFailure({
       hostKey: row.hostKey,
       agent: row.agent,
-      tryAgain: () => {
-        const current = rowsByKey.get(agentCliUpdateRowKey(row))
-        if (current) {
-          start([current], targets)
-        }
-      }
+      tryAgain: () => start([row], targets)
     })
   }
   return (

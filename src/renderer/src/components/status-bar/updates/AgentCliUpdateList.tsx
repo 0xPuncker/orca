@@ -32,18 +32,28 @@ export type AgentCliUpdateGroup = {
   rows: readonly AgentCliUpdateRow[]
 }
 
-export function runAgentCliUpdateRow(row: AgentCliUpdateRow): void {
+export function runAgentCliUpdateRow(
+  row: Pick<AgentCliUpdateRow, 'hostKey' | 'agent'>
+): { update: NonNullable<AgentCliUpdateRow['update']>; attempt: number } | null {
   const state = useAppStore.getState()
   const host = state.agentCliUpdates.get(row.hostKey)
   const update = host?.updates.find(({ agent }) => agent === row.agent) ?? null
-  const current = { agent: row.agent, update, run: host?.runs[row.agent] ?? null }
+  const run = host?.runs[row.agent] ?? null
   if (
-    update === row.update &&
-    agentCliUpdateHostOnline(state, row.hostKey) &&
-    agentCliUpdateStartable(current)
+    !update ||
+    !agentCliUpdateHostOnline(state, row.hostKey) ||
+    !agentCliUpdateStartable({ agent: row.agent, update, run })
   ) {
-    void state.runAgentCliUpdate(agentCliUpdateHostTarget(row.hostKey), row.agent)
+    return null
   }
+  void state.runAgentCliUpdate(agentCliUpdateHostTarget(row.hostKey), row.agent)
+  const next = useAppStore.getState().agentCliUpdates.get(row.hostKey)?.runs[row.agent]
+  return next &&
+    next !== run &&
+    next.attempt !== undefined &&
+    (next.phase === 'queued' || next.phase === 'running')
+    ? { update, attempt: next.attempt }
+    : null
 }
 
 /** For a CLI Orca can't update itself: the user runs its command in a terminal. Resolves whether it copied. */

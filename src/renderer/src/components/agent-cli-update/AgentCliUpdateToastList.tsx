@@ -59,7 +59,7 @@ function CopyButton({
           type="button"
           variant="ghost"
           size="xs"
-          className="-my-1 px-0"
+          className="-my-1 -mr-2 px-2"
           aria-label={
             item.hostKey && host
               ? t('agentCliUpdate.copyForHost', 'Copy {{cli}} command for {{host}}', { cli, host })
@@ -180,19 +180,19 @@ function Row({ item }: { item: AgentCliUpdateToastItem }): React.JSX.Element {
     latest: item.to
   })
   return (
-    <div className="flex h-8 items-center gap-2.5 px-2">
-      <span className="min-w-[88px] flex-1 truncate text-[13px]">
+    <div className="items-center min-[319px]:flex min-[319px]:h-8 min-[319px]:gap-2.5 min-[319px]:px-2 max-[319px]:grid max-[319px]:h-10 max-[319px]:grid-cols-[minmax(0,1fr)_3.5rem] max-[319px]:grid-rows-2 max-[319px]:gap-x-1 max-[319px]:gap-y-0 max-[319px]:px-1">
+      <span className="min-w-[88px] flex-1 truncate text-[13px] max-[319px]:col-start-1 max-[319px]:row-start-1">
         {agentCliProductName(item.agent, t, 'short')}
       </span>
       <Tooltip>
         <TooltipTrigger asChild>
-          <span className="min-w-0 max-w-[45%] truncate text-xs text-muted-foreground tabular-nums">
+          <span className="min-w-0 truncate text-xs text-muted-foreground tabular-nums min-[319px]:max-w-[45%] max-[319px]:col-start-1 max-[319px]:row-start-2 max-[319px]:max-w-full">
             {versions}
           </span>
         </TooltipTrigger>
         <TooltipContent side="top">{versions}</TooltipContent>
       </Tooltip>
-      <span className="flex w-14 shrink-0 justify-end">
+      <span className="flex w-14 shrink-0 justify-end max-[319px]:col-start-2 max-[319px]:row-span-2 max-[319px]:row-start-1">
         <Status item={item} />
       </span>
     </div>
@@ -285,7 +285,7 @@ function ListBody({
       <div className="mx-2 mt-2 border-t border-border" />
       <div
         ref={viewport}
-        className="max-h-[300px] scroll-py-1 overflow-y-auto pt-1 scrollbar-sleek"
+        className="max-h-[300px] scroll-py-1 overflow-y-auto pt-1 scrollbar-sleek max-[319px]:max-h-[clamp(6rem,calc(100dvh_-_16rem),300px)]"
         // Fades the edge rows continue past, so a clipped row or heading reads as more below.
         style={{ maskImage: fade }}
         onScroll={refade}

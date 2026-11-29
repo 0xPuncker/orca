@@ -111,7 +111,11 @@ const AGENT_CLI_UPDATE_DEFINITIONS: Record<AgentCliUpdateAgent, AgentCliUpdateDe
   claude: {
     latest: (_, path) => ({
       kind: 'claude',
-      ...(homebrewUpgradeCommand('claude-code', path) ? { channel: 'stable' } : {})
+      ...(homebrewUpgradeCommand('claude-code', path)
+        ? { channel: 'stable' }
+        : homebrewUpgradeCommand('claude-code@latest', path)
+          ? { channel: 'latest' }
+          : {})
     }),
     plan: claudeUpdatePlan
   },

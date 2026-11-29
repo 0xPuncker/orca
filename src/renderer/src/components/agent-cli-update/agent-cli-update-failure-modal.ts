@@ -1,3 +1,7 @@
+import {
+  getRuntimeEnvironmentRegistration,
+  type RuntimeEnvironmentRegistration
+} from '@/runtime/rpc/environment-revisions/runtime-environment-revision'
 import { useAppStore } from '@/store/index'
 import {
   isAgentCliUpdateAgent,
@@ -9,11 +13,15 @@ export type AgentCliUpdateFailureRequest = {
   agent: AgentCliUpdateAgent
   /** The opening surface's own update, so a chat retries its start once the CLI is current. */
   tryAgain: () => unknown
+  registration?: RuntimeEnvironmentRegistration
 }
 
 /** Root-hosted so the dialog outlives the popover or picker whose chip opened it. */
 export function openAgentCliUpdateFailure(request: AgentCliUpdateFailureRequest): void {
-  useAppStore.getState().openModal('agent-cli-update-failed', request)
+  useAppStore.getState().openModal('agent-cli-update-failed', {
+    ...request,
+    registration: request.hostKey ? getRuntimeEnvironmentRegistration(request.hostKey) : undefined
+  })
 }
 
 function isTryAgain(value: unknown): value is () => unknown {
@@ -28,6 +36,20 @@ export function readAgentCliUpdateFailureRequest(
     typeof agent === 'string' &&
     isAgentCliUpdateAgent(agent) &&
     isTryAgain(tryAgain)
-    ? { hostKey, agent, tryAgain }
+    ? {
+        hostKey,
+        agent,
+        tryAgain,
+        registration: data.registration as RuntimeEnvironmentRegistration | undefined
+      }
     : null
+}
+
+export function isCurrentCliUpdateFailure(request: AgentCliUpdateFailureRequest): boolean {
+  return (
+    !request.hostKey ||
+    (!!request.registration &&
+      getRuntimeEnvironmentRegistration(request.hostKey) === request.registration &&
+      !useAppStore.getState().removedRuntimeEnvironmentIds.has(request.hostKey))
+  )
 }

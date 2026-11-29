@@ -133,7 +133,7 @@ export function AgentCommandFailedDialog({
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent ref={contentRef} className="sm:max-w-xl" onCloseAutoFocus={onCloseAutoFocus}>
-        <DialogHeader>
+        <DialogHeader className="pr-7">
           <DialogTitle>
             <span className={cn('flex items-center gap-2', tone === 'error' && 'text-destructive')}>
               {tone === 'error' ? <AlertCircle className="size-4 shrink-0" /> : null}
@@ -150,7 +150,7 @@ export function AgentCommandFailedDialog({
             type="button"
             variant="ghost"
             size="sm"
-            className="w-fit"
+            className="-ml-3 w-fit"
             aria-expanded={detailsOpen}
             onClick={() => setDetailsOpen(!detailsOpen)}
           >

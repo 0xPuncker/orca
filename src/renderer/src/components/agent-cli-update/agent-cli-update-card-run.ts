@@ -66,6 +66,8 @@ export function targetPhase(
   switch (run.phase) {
     case 'verified':
       return 'done'
+    case 'legacy-complete':
+      return 'unknown'
     case 'queued':
       return 'queued'
     case 'running':
@@ -101,7 +103,7 @@ export function buildAgentCliUpdateToastItems(
                   : row.run.unknown
                     ? 'unknown'
                     : 'failed'
-                : row.run?.phase === 'verified'
+                : row.run?.phase === 'verified' || row.run?.phase === 'legacy-complete'
                   ? 'idle'
                   : (row.run?.phase ?? 'idle'),
             manualCommand:

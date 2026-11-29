@@ -93,7 +93,7 @@ export function AgentCliUpdateToast({
         {announcement}
       </p>
       <div className="p-2">
-        <div className="flex items-center gap-2 px-2 py-1">
+        <div className="flex items-center gap-2 px-2 py-1 max-[319px]:flex-wrap">
           <span className="flex size-5 shrink-0 items-center justify-center" aria-hidden>
             {view === 'updating' ? (
               <Loader2 className="size-4 animate-spin text-muted-foreground motion-reduce:animate-none" />
@@ -124,7 +124,7 @@ export function AgentCliUpdateToast({
                 : t('agentCliUpdate.showList', 'Show list')}
             </Button>
           </div>
-          <div className="flex shrink-0 items-center gap-1">
+          <div className="flex shrink-0 items-center gap-1 max-[319px]:w-full max-[319px]:flex-wrap max-[319px]:justify-end">
             {view === 'done' ||
             view === 'updating' ||
             (view === 'failed' && !retryCount && !canCheck) ? (

@@ -21,6 +21,7 @@ export function useNativeChatCliUpdate(
     update,
     run,
     canStart,
+    check,
     start: startUpdate,
     openFailure: openUpdateFailure
   } = useAgentCliUpdate(target, agent)
@@ -50,8 +51,8 @@ export function useNativeChatCliUpdate(
   const openFailure = useCallback(() => openUpdateFailure(start), [openUpdateFailure, start])
   const supported = isAgentCliUpdateAgent(agent)
   return useMemo(
-    () => (supported ? { update, run, canStart, start, openFailure } : null),
-    [supported, update, run, canStart, start, openFailure]
+    () => (supported ? { update, run, canStart, start, openFailure, check } : null),
+    [supported, update, run, canStart, start, openFailure, check]
   )
 }
 
@@ -70,11 +71,13 @@ export function nativeChatCliUpdateAction(
   return {
     label: running
       ? t('agentCliUpdate.updating', 'Updating…')
-      : failed
-        ? t('agentCliUpdate.tryAgain', 'Try again')
-        : t('agentCliUpdate.update', 'Update'),
-    disabled: running || !update.canStart,
-    onClick: () => void update.start(),
+      : update.check
+        ? t('agentCliUpdate.check', 'Check')
+        : failed
+          ? t('agentCliUpdate.tryAgain', 'Try again')
+          : t('agentCliUpdate.update', 'Update'),
+    disabled: running || (!update.canStart && !update.check),
+    onClick: () => void (update.check ?? update.start)(),
     ...(failed
       ? { status: createElement(AgentCliUpdateFailedChip, { onOpen: update.openFailure }) }
       : {})

@@ -134,4 +134,51 @@ describe('runAgentCliUpdate', () => {
     ])
     expect(mutations).toBe(1)
   })
+  it('rejects a launcher retargeted to an unrelated already-current install', async () => {
+    let actual = '/install-a/bin/claude'
+    const launcher = '/path/bin/claude'
+    onDisk = new Map([[launcher, '1.0.0']])
+    findOwnAgentCli.mockImplementation(async () => ({ ...cliAt(launcher), realPath: actual }))
+    update = () => {
+      actual = '/install-b/bin/claude'
+      onDisk.set(launcher, '2.0.0')
+    }
+    expect(await runAgentCliUpdate('claude', {})).toMatchObject({
+      ok: false,
+      output: 'Could not verify the installed CLI version. Expected 2.0.0 or newer.'
+    })
+  })
+
+  it('verifies a sibling Claude native version in the same installation', async () => {
+    let actual = '/home/fixture/.local/share/claude/versions/1.0.0'
+    const launcher = '/path/bin/claude'
+    onDisk = new Map([[launcher, '1.0.0']])
+    findOwnAgentCli.mockImplementation(async () => ({ ...cliAt(launcher), realPath: actual }))
+    update = () => {
+      actual = '/home/fixture/.local/share/claude/versions/2.0.0'
+      onDisk.set(launcher, '2.0.0')
+    }
+    expect(await runAgentCliUpdate('claude', {})).toEqual({ ok: true, verifiedVersion: '2.0.0' })
+  })
+
+  it('replies to a held alias probe with the post-update version', async () => {
+    found = '/alias-check/bin/opencode'
+    onDisk = new Map([[found, '1.0.0']])
+    update = () => onDisk.set(found, '2.0.0')
+    const reading = Promise.withResolvers<void>()
+    const finish = Promise.withResolvers<{ version: string }>()
+    readAgentCliVersion.mockImplementationOnce(() => {
+      reading.resolve()
+      return finish.promise
+    })
+    const check = checkAgentCliUpdates({}, ['opencode2'])
+    await reading.promise
+    const mutation = runAgentCliUpdate('opencode', {})
+    await vi.waitFor(() => expect(findOwnAgentCli).toHaveBeenCalledWith('opencode', {}))
+    expect(runProcess).not.toHaveBeenCalled()
+    finish.resolve({ version: '1.0.0' })
+    expect(await mutation).toEqual({ ok: true, verifiedVersion: '2.0.0' })
+    expect(await check).toEqual([])
+    expect(await checkAgentCliUpdates({}, ['opencode2'])).toEqual([])
+  })
 })

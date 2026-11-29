@@ -23,3 +23,13 @@ describe('claude update plan', () => {
     expect(agentCliUpdateDefinition('claude').plan('2.1.323', realPath)).toEqual(plan)
   })
 })
+
+it('keeps the two Claude casks on their own release channels', async () => {
+  const { latest } = agentCliUpdateDefinition('claude')
+  await expect(
+    Promise.resolve(latest('1.0.0', '/opt/homebrew/Caskroom/claude-code@latest/1.0.0/claude'))
+  ).resolves.toEqual({ kind: 'claude', channel: 'latest' })
+  await expect(
+    Promise.resolve(latest('1.0.0', '/opt/homebrew/Caskroom/claude-code/1.0.0/claude'))
+  ).resolves.toEqual({ kind: 'claude', channel: 'stable' })
+})

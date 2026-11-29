@@ -18,7 +18,8 @@ export type AgentCliUpdateRun =
   /** Waiting for one of the host's few update slots. */
   | { phase: 'queued'; attempt?: number }
   | { phase: 'running'; attempt?: number }
-  | { phase: 'verified'; attempt?: number }
+  | { phase: 'verified'; attempt?: number; version?: string }
+  | { phase: 'legacy-complete'; attempt?: number }
   | {
       phase: 'failed'
       attempt?: number
@@ -114,7 +115,9 @@ export async function callAgentCliUpdateRun(
 export function agentCliUpdateHostRows(host: AgentCliUpdateHost): AgentCliUpdateHostRow[] {
   return AGENT_CLI_UPDATE_AGENTS.filter(
     (agent) =>
-      (host.runs[agent] && host.runs[agent]?.phase !== 'verified') ||
+      (host.runs[agent] &&
+        host.runs[agent]?.phase !== 'verified' &&
+        host.runs[agent]?.phase !== 'legacy-complete') ||
       host.updates.some((update) => update.agent === agent)
   ).map((agent) => ({
     agent,

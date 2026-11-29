@@ -9,6 +9,7 @@ import { useAppStore } from '@/store/index'
 import { agentCliUpdateHostTarget } from '@/store/slices/runtime-host-updates/agent-cli-updates'
 import { agentCliProductName } from './agent-cli-product-name'
 import {
+  isCurrentCliUpdateFailure,
   readAgentCliUpdateFailureRequest,
   type AgentCliUpdateFailureRequest
 } from './agent-cli-update-failure-modal'
@@ -25,9 +26,10 @@ function FailedDialog({ request }: { request: AgentCliUpdateFailureRequest }): R
   const t = useTranslate()
   const closeModal = useAppStore((s) => s.closeModal)
   const target = useMemo(() => agentCliUpdateHostTarget(request.hostKey), [request.hostKey])
-  const { update, run, canStart } = useAgentCliUpdate(target, request.agent)
+  const { update, run, canStart, check } = useAgentCliUpdate(target, request.agent)
   const host = useStructuredAgentSessionHostPlace(target)
-  const failed = run?.phase === 'failed' ? run : null
+  const [checking, setChecking] = useState(false)
+  const failed = isCurrentCliUpdateFailure(request) && run?.phase === 'failed' ? run : null
   // Another window's retry or a later check can clear the failure this dialog explains.
   useEffect(() => {
     if (!failed) {
@@ -47,11 +49,7 @@ function FailedDialog({ request }: { request: AgentCliUpdateFailureRequest }): R
           target.kind === 'local' ? (
             t('agentCliUpdate.blockedLocal', 'Restart this computer, then Check.')
           ) : (
-            t(
-              'agentCliUpdate.blockedRemote',
-              'Update may still be running. Restart {{host}}, then Check.',
-              { host }
-            )
+            t('agentCliUpdate.blockedRemote', 'Restart {{host}}, then Check.', { host })
           )
         ) : failed?.command && update ? (
           <Trans
@@ -92,11 +90,30 @@ function FailedDialog({ request }: { request: AgentCliUpdateFailureRequest }): R
             type="button"
             size="sm"
             onClick={() => {
-              closeModal()
-              void request.tryAgain()
+              if (isCurrentCliUpdateFailure(request)) {
+                closeModal()
+                void request.tryAgain()
+              }
             }}
           >
             {t('agentCliUpdate.tryAgain', 'Try again')}
+          </Button>
+        ) : check ? (
+          <Button
+            type="button"
+            size="sm"
+            aria-busy={checking}
+            aria-disabled={checking}
+            onClick={() => {
+              if (!checking && isCurrentCliUpdateFailure(request)) {
+                setChecking(true)
+                void check().finally(() => setChecking(false))
+              }
+            }}
+          >
+            {checking
+              ? t('agentCliUpdate.checking', 'Checking…')
+              : t('agentCliUpdate.check', 'Check')}
           </Button>
         ) : null
       }

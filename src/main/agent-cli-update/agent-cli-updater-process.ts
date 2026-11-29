@@ -1,5 +1,6 @@
 // Runs an agent CLI's own updater, stopping one that hangs without cutting off one that is slow.
 
+import type { ChildProcess } from 'node:child_process'
 import { runProcess, spawnProcess } from '@orca/process-host'
 import { processGroupExists } from '@orca/process-host/process-tree-termination'
 
@@ -8,7 +9,8 @@ export const UPDATER_IDLE_MS = 3 * 60_000
 // A working update on a slow link can take minutes; past this it stops regardless.
 export const UPDATER_MAX_MS = 10 * 60_000
 // A child the updater left behind can hold its output open; its exit is what says it finished.
-const AFTER_EXIT_MS = 5_000
+export const AFTER_EXIT_MS = 5_000
+const PIPE_CLOSE_GRACE_MS = 500
 const OUTPUT_BYTES = 64 * 1024
 
 export type UpdaterRun = Awaited<ReturnType<typeof runProcess>> & {
@@ -28,6 +30,9 @@ export async function runAgentCliUpdater(spec: {
   let idle: ReturnType<typeof setTimeout> | undefined
   let afterExit: ReturnType<typeof setTimeout> | undefined
   let terminated = false
+  let launched: ChildProcess | undefined
+  let pipesClosed = false
+  let finishPipes: (() => void) | undefined
   let rootExited = false
   let rootExitedBeforeStop = false
   const stopFor = (reason: string): void => {
@@ -62,6 +67,7 @@ export async function runAgentCliUpdater(spec: {
         // Spawned here, as runProcess would, so its output and exit can be watched as they happen.
         launch: (launchSpec) => {
           const child = spawnProcess(launchSpec)
+          launched = child
           child.stdout?.on('data', quiet)
           child.stderr?.on('data', quiet)
           child.once('exit', () => {
@@ -73,6 +79,8 @@ export async function runAgentCliUpdater(spec: {
             )
           })
           child.once('close', () => {
+            pipesClosed = true
+            finishPipes?.()
             if (process.platform !== 'win32' && child.pid && processGroupExists(child.pid)) {
               stopFor('The updater exited but left a process running.')
             }
@@ -83,10 +91,22 @@ export async function runAgentCliUpdater(spec: {
       },
       'tail'
     )
+    if (launched && !pipesClosed && terminated) {
+      await new Promise<void>((resolve) => {
+        const timer = setTimeout(resolve, PIPE_CLOSE_GRACE_MS)
+        finishPipes = () => {
+          clearTimeout(timer)
+          resolve()
+        }
+      })
+    }
     return {
       ...result,
       // Windows cannot verify an orphaned tree once its root has already exited.
-      cleanupVerified: terminated && !(process.platform === 'win32' && rootExitedBeforeStop),
+      cleanupVerified:
+        terminated &&
+        (!launched || pipesClosed) &&
+        !(process.platform === 'win32' && rootExitedBeforeStop),
       stoppedBecause: result.timedOut
         ? `Stopped after ${UPDATER_MAX_MS / 60_000} minutes without finishing.`
         : stoppedBecause
@@ -107,5 +127,10 @@ export async function runAgentCliUpdater(spec: {
   } finally {
     clearTimeout(idle)
     clearTimeout(afterExit)
+    // A detached helper can outlive the group and retain these descriptors indefinitely.
+    if (!pipesClosed) {
+      launched?.stdout?.destroy()
+      launched?.stderr?.destroy()
+    }
   }
 }

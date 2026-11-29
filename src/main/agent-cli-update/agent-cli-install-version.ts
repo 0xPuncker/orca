@@ -78,10 +78,12 @@ export function planCommand(cli: OwnAgentCli, plan: AgentCliUpdatePlan): string 
 export async function latestRelease(
   agent: AgentCliUpdateAgent,
   cli: OwnAgentCli,
-  installed: string
+  installed: string,
+  retryMissing = false
 ): Promise<string | null> {
   return latestAgentCliRelease(
-    await agentCliUpdateDefinition(agent).latest(installed, cli.realPath)
+    await agentCliUpdateDefinition(agent).latest(installed, cli.realPath),
+    retryMissing
   )
 }
 
@@ -90,7 +92,10 @@ export function installKey(cli: OwnAgentCli): string {
   const normalized = process.platform === 'win32' ? path.toLowerCase() : path
   const packageRoot = /^(.*\/node_modules\/(?:@[^/]+\/)?[^/]+)\//.exec(normalized)?.[1]
   const brewKeg = /^(.*\/(?:Cellar|Caskroom)\/[^/]+)\//.exec(normalized)?.[1]
-  return packageRoot ?? brewKeg ?? normalized
+  const claudeNative = /^(.*\/\.local\/share\/claude\/versions)\/\d+\.\d+\.\d+(?:-[\w.-]+)?$/.exec(
+    normalized
+  )?.[1]
+  return packageRoot ?? brewKeg ?? claudeNative ?? normalized
 }
 
 export function expireInstallVersions(

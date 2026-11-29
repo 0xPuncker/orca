@@ -11,7 +11,7 @@ import { isMuslHost } from '../node-runtime/linux-libc-probe'
 
 /** Where an agent publishes the release its own update command installs. */
 export type AgentCliReleaseSource =
-  | { kind: 'claude'; channel?: 'stable' }
+  | { kind: 'claude'; channel?: 'stable' | 'latest' }
   | { kind: 'brew'; keg: string; cask: boolean }
   | { kind: 'npm'; package: string }
   | { kind: 'github'; repo: string; tagPrefix: string }
@@ -23,6 +23,7 @@ const ACP_REGISTRY = 'https://cdn.agentclientprotocol.com/registry/v1/latest/reg
 const AGY_MANIFESTS =
   'https://antigravity-cli-auto-updater-974169037036.us-central1.run.app/manifests'
 const REFRESH_MS = 60 * 60_000
+const MISSING_RETRY_MS = 2_000
 /** No single release lookup waits longer than this, so a version check always settles. */
 export const RELEASE_LOOKUP_TIMEOUT_MS = 10_000
 const VERSION = /^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$/
@@ -41,11 +42,15 @@ const acpRegistrySchema = lazyZodSchema(() =>
 )
 
 /** Asks at most hourly with one request in flight; a failure waits out the hour on the last answer. */
-function hourly<T>(name: string, fetchValue: () => Promise<T>): () => Promise<T | null> {
+function hourly<T>(
+  name: string,
+  fetchValue: () => Promise<T>
+): (retryMissing?: boolean) => Promise<T | null> {
   let last: { value: T | null; at: number } | null = null
   let lookup: Promise<void> | null = null
-  return async () => {
-    if (!last || Date.now() - last.at >= REFRESH_MS) {
+  return async (retryMissing = false) => {
+    const interval = retryMissing && last?.value === null ? MISSING_RETRY_MS : REFRESH_MS
+    if (lookup || !last || Date.now() - last.at >= interval) {
       lookup ??= fetchValue()
         .then((value) => {
           last = { value, at: Date.now() }
@@ -64,15 +69,19 @@ function hourly<T>(name: string, fetchValue: () => Promise<T>): () => Promise<T 
   }
 }
 
-const versionLookups = new Map<string, () => Promise<string | null>>()
+const versionLookups = new Map<string, (retryMissing?: boolean) => Promise<string | null>>()
 
-function lookUpVersion(key: string, fetchVersion: () => Promise<string>): Promise<string | null> {
+function lookUpVersion(
+  key: string,
+  fetchVersion: () => Promise<string>,
+  retryMissing: boolean
+): Promise<string | null> {
   let lookup = versionLookups.get(key)
   if (!lookup) {
     lookup = hourly(key, fetchVersion)
     versionLookups.set(key, lookup)
   }
-  return lookup()
+  return lookup(retryMissing)
 }
 
 async function fetchJson(url: string, accept?: string): Promise<unknown> {
@@ -147,39 +156,54 @@ async function refreshClaudeLatest(): Promise<string | null> {
   return CLAUDE_MANAGED_RUNTIME.pin()?.version ?? null
 }
 
-export async function latestAgentCliRelease(source: AgentCliReleaseSource): Promise<string | null> {
+export async function latestAgentCliRelease(
+  source: AgentCliReleaseSource,
+  retryMissing = false
+): Promise<string | null> {
   switch (source.kind) {
     case 'claude':
-      if (source.channel === 'stable') {
-        return lookUpVersion('Claude stable', () =>
-          fetchClaudeChannelVersion('stable', AbortSignal.timeout(RELEASE_LOOKUP_TIMEOUT_MS)).then(
-            (version) => npmLatestSchema.parse({ version }).version
-          )
+      if (source.channel) {
+        const { channel } = source
+        return lookUpVersion(
+          `Claude ${channel}`,
+          () =>
+            fetchClaudeChannelVersion(channel, AbortSignal.timeout(RELEASE_LOOKUP_TIMEOUT_MS)).then(
+              (version) => npmLatestSchema.parse({ version }).version
+            ),
+          retryMissing
         )
       }
       return refreshClaudeLatest()
     case 'brew': {
       const type = source.cask ? 'cask' : 'formula'
-      return lookUpVersion(`Brew ${type} ${source.keg}`, async () => {
-        const reply = await fetchJson(
-          `https://formulae.brew.sh/api/${type}/${encodeURIComponent(source.keg)}.json`
-        )
-        return source.cask
-          ? npmLatestSchema.parse(reply).version
-          : brewFormulaSchema.parse(reply).versions.stable
-      })
+      return lookUpVersion(
+        `Brew ${type} ${source.keg}`,
+        async () => {
+          const reply = await fetchJson(
+            `https://formulae.brew.sh/api/${type}/${encodeURIComponent(source.keg)}.json`
+          )
+          return source.cask
+            ? npmLatestSchema.parse(reply).version
+            : brewFormulaSchema.parse(reply).versions.stable
+        },
+        retryMissing
+      )
     }
     case 'npm':
-      return lookUpVersion(`npm ${source.package}`, () => npmLatest(source.package))
+      return lookUpVersion(`npm ${source.package}`, () => npmLatest(source.package), retryMissing)
     case 'github':
-      return lookUpVersion(`GitHub ${source.repo}`, () =>
-        githubLatest(source.repo, source.tagPrefix)
+      return lookUpVersion(
+        `GitHub ${source.repo}`,
+        () => githubLatest(source.repo, source.tagPrefix),
+        retryMissing
       )
     case 'acp-registry':
-      return (await acpRegistryLookup())?.get(source.id) ?? null
+      return (await acpRegistryLookup(retryMissing))?.get(source.id) ?? null
     case 'agy': {
       const platform = agyManifestPlatform()
-      return platform ? lookUpVersion(`agy ${platform}`, () => agyLatest(platform)) : null
+      return platform
+        ? lookUpVersion(`agy ${platform}`, () => agyLatest(platform), retryMissing)
+        : null
     }
   }
 }

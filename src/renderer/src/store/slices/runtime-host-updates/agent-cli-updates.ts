@@ -21,7 +21,11 @@ import { getRuntimeEnvironmentRegistration } from '@/runtime/rpc/environment-rev
 import { callRuntimeRpc } from '@/runtime/rpc/calls/runtime-rpc-call'
 
 import { createAgentCliUpdateChecks } from './agent-cli-update-checks'
-import { agentCliUpdateHostKey, agentCliUpdateHostOnline } from './agent-cli-update-target'
+import {
+  agentCliUpdateHostKey,
+  agentCliUpdateHostOnline,
+  agentCliUpdateHostVerifies
+} from './agent-cli-update-target'
 
 export {
   agentCliUpdateHostKey,
@@ -86,7 +90,8 @@ export const createAgentCliUpdatesSlice: StateCreator<AppState, [], [], AgentCli
     attempt: number,
     targetVersion: string | undefined,
     result: AgentCliUpdateRunResult,
-    answered: boolean
+    answered: boolean,
+    expectsVerification: boolean
   ): AgentCliUpdateRun => {
     const verified =
       result.ok &&
@@ -94,26 +99,29 @@ export const createAgentCliUpdatesSlice: StateCreator<AppState, [], [], AgentCli
       isValidAppVersion(result.verifiedVersion) &&
       (!targetVersion || compareAppVersions(result.verifiedVersion, targetVersion) >= 0)
     const run: AgentCliUpdateRun = verified
-      ? { phase: 'verified', attempt }
-      : {
-          phase: 'failed',
-          output: result.ok ? '' : result.output,
-          finishedAt: Date.now(),
-          attempt,
-          ...(!answered || result.ok ? { unknown: true } : {}),
-          ...(targetVersion ? { targetVersion } : {}),
-          ...(!result.ok && result.blocked ? { blocked: true } : {}),
-          ...(!result.ok && result.command ? { command: result.command } : {})
-        }
+      ? { phase: 'verified', attempt, version: result.verifiedVersion }
+      : result.ok && !expectsVerification && result.verifiedVersion === undefined
+        ? { phase: 'legacy-complete', attempt }
+        : {
+            phase: 'failed',
+            output: result.ok ? '' : result.output,
+            finishedAt: Date.now(),
+            attempt,
+            ...(!answered || result.ok ? { unknown: true } : {}),
+            ...(targetVersion ? { targetVersion } : {}),
+            ...(!result.ok && result.blocked ? { blocked: true } : {}),
+            ...(!result.ok && result.command ? { command: result.command } : {})
+          }
+    const completedVersion = run.phase === 'verified' ? run.version : targetVersion
     writeHost(key, (host) => ({
-      updates: result.ok
-        ? host.updates.filter(
-            (update) =>
-              update.agent !== agent ||
-              (result.verifiedVersion !== undefined &&
-                compareAppVersions(update.latestVersion, result.verifiedVersion) > 0)
-          )
-        : host.updates,
+      updates:
+        run.phase === 'verified' || run.phase === 'legacy-complete'
+          ? host.updates.filter(
+              (update) =>
+                update.agent !== agent ||
+                (completedVersion && compareAppVersions(update.latestVersion, completedVersion) > 0)
+            )
+          : host.updates,
       runs: { ...host.runs, [agent]: run }
     }))
     return run
@@ -154,6 +162,7 @@ export const createAgentCliUpdatesSlice: StateCreator<AppState, [], [], AgentCli
       const targetVersion = get()
         .agentCliUpdates.get(key)
         ?.updates.find((update) => update.agent === agent)?.latestVersion
+      const expectsVerification = agentCliUpdateHostVerifies(get(), key)
       const attempt = ++attemptSequence
       const signal = AbortSignal.timeout(AGENT_CLI_UPDATE_RUN_TIMEOUT_MS)
       const current = (): boolean =>
@@ -162,6 +171,7 @@ export const createAgentCliUpdatesSlice: StateCreator<AppState, [], [], AgentCli
         get().agentCliUpdates.get(key)?.runs[agent]?.attempt === attempt
       const request = (async () => {
         let release: (() => void) | undefined
+        let sent = false
         try {
           release = await updateSlots(key).acquire(0, signal)
           if (!current()) {
@@ -174,7 +184,8 @@ export const createAgentCliUpdatesSlice: StateCreator<AppState, [], [], AgentCli
               attempt,
               targetVersion,
               { ok: false, output: 'Host offline' },
-              false
+              true,
+              expectsVerification
             )
             return false
           }
@@ -200,6 +211,7 @@ export const createAgentCliUpdatesSlice: StateCreator<AppState, [], [], AgentCli
                   if (offer?.runnable === false) {
                     throw new Error('This installation now requires a manual update.')
                   }
+                  sent = true
                 }
               }
             )
@@ -207,7 +219,15 @@ export const createAgentCliUpdatesSlice: StateCreator<AppState, [], [], AgentCli
           if (!current()) {
             return false
           }
-          const settled = settleRun(key, agent, attempt, targetVersion, result, answered)
+          const settled = settleRun(
+            key,
+            agent,
+            attempt,
+            targetVersion,
+            result,
+            answered || !sent,
+            expectsVerification
+          )
           if (late) {
             void late.then(({ result: answer, answered: didAnswer }) => {
               if (
@@ -215,11 +235,14 @@ export const createAgentCliUpdatesSlice: StateCreator<AppState, [], [], AgentCli
                 current() &&
                 get().agentCliUpdates.get(key)?.runs[agent] === settled
               ) {
-                settleRun(key, agent, attempt, targetVersion, answer, true)
+                settleRun(key, agent, attempt, targetVersion, answer, true, expectsVerification)
               }
             })
           }
-          if (settled.phase === 'failed' && settled.unknown) {
+          if (
+            settled.phase === 'legacy-complete' ||
+            (settled.phase === 'failed' && settled.unknown)
+          ) {
             get().recheckAgentCliUpdates(target)
           }
           return settled.phase === 'verified'
@@ -231,7 +254,8 @@ export const createAgentCliUpdatesSlice: StateCreator<AppState, [], [], AgentCli
               attempt,
               targetVersion,
               { ok: false, output: String(error) },
-              false
+              !sent,
+              expectsVerification
             )
           }
           return false

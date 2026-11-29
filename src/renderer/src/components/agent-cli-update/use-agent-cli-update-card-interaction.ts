@@ -5,6 +5,7 @@ const DONE_HIDE_MS = 3000
 
 export function useAgentCliUpdateCardInteraction(
   view: AgentCliUpdateToastView,
+  primary: string | null,
   visible: boolean,
   listOpen: boolean,
   onDone: () => void,
@@ -40,7 +41,7 @@ export function useAgentCliUpdateCardInteraction(
         )
         ?.focus()
     }
-  }, [view])
+  }, [view, primary])
 
   function onKeyDown(event: KeyboardEvent): void {
     if (

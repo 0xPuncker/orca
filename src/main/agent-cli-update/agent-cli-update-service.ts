@@ -27,8 +27,8 @@ import {
   planCommand,
   updatePlan
 } from './agent-cli-install-version'
-import { readModelsNeedingCliUpdate } from './agent-cli-model-requirements'
-import { agentCliUpdateDefinition } from './agent-cli-update-agents'
+import { blockedInstalls, withCliInstall } from './agent-cli-install-lock'
+import { readAgentCliUpdate } from './agent-cli-update-offer'
 import { checkThroughGate, updateThroughGate } from './agent-cli-update-gate'
 import { runAgentCliUpdater, type UpdaterRun } from './agent-cli-updater-process'
 import { PrioritySemaphore } from '../../shared/concurrency/priority-semaphore'
@@ -45,8 +45,7 @@ export {
 // each start up to AGENT_CLI_UPDATES_AT_ONCE.
 const installers = new PrioritySemaphore(AGENT_CLI_UPDATES_AT_ONCE)
 
-const installLocks = new Map<string, { slots: PrioritySemaphore; users: number }>()
-const blockedInstalls = new Set<string>()
+const probedInstallKeys = new Map<AgentCliUpdateAgent, string>()
 type CliVersionVerification = {
   agents: ReadonlySet<AgentCliUpdateAgent>
   versions: Partial<Record<AgentCliUpdateAgent, string>>
@@ -57,46 +56,24 @@ const runs = new Map<AgentCliUpdateAgent, Promise<AgentCliUpdateRunResult>>()
 const answering = new Set<{
   agents: readonly AgentCliUpdateAgent[]
   updated: Set<AgentCliUpdateAgent>
+  pending: Set<Promise<AgentCliUpdateRunResult>>
 }>()
 
-async function behindRelease(
+async function readOwnInstall<T>(
   agent: AgentCliUpdateAgent,
-  cli: OwnAgentCli,
-  recheck: boolean
-): Promise<{ version: string; latest: string } | null> {
-  const version = await installedVersion(agent, cli, recheck)
-  // Which release line is latest can depend on the installed major.
-  const latest = version ? await latestRelease(agent, cli, version) : null
-  return version && latest && compareAppVersions(version, latest) < 0 ? { version, latest } : null
-}
-
-async function readAgentCliUpdate(
-  agent: AgentCliUpdateAgent,
-  settings: AgentCliUpdateSettings
-): Promise<AgentCliUpdate | null> {
-  const cli = await findOwnAgentCli(agent, settings)
-  if (!cli) {
+  settings: AgentCliUpdateSettings,
+  read: (cli: OwnAgentCli) => Promise<T>
+): Promise<T | null> {
+  const initial = await findOwnAgentCli(agent, settings)
+  if (!initial) {
     return null
   }
-  let behind = await behindRelease(agent, cli, false)
-  // A launcher that runs a copy updated elsewhere only looks behind until its version is read again.
-  if (behind && agentCliUpdateDefinition(agent).updatesOutsideLauncher) {
-    behind = await behindRelease(agent, cli, true)
-  }
-  if (!behind) {
-    return null
-  }
-  const { version, latest } = behind
-  const plan = updatePlan(agent, cli, version)
-  const models = await readModelsNeedingCliUpdate(agent, version, latest)
-  return {
-    agent,
-    installedVersion: version,
-    latestVersion: latest,
-    command: blockedInstalls.has(installKey(cli)) ? '' : planCommand(cli, plan),
-    runnable: plan.runnable && !blockedInstalls.has(installKey(cli)),
-    ...(models.length > 0 ? { models } : {})
-  }
+  const key = installKey(initial)
+  probedInstallKeys.set(agent, key)
+  return withCliInstall(key, 'read', async () => {
+    const current = await findOwnAgentCli(agent, settings)
+    return current && installKey(current) === key ? read(current) : null
+  })
 }
 
 /** Enabled agents among `requested` whose own CLI is behind its latest release. */
@@ -109,43 +86,42 @@ export async function checkAgentCliUpdates(
     (agent): agent is AgentCliUpdateAgent =>
       isAgentCliUpdateAgent(agent) && isTuiAgentEnabled(agent, settings.disabledTuiAgents)
   )
-  const call = { agents, updated: new Set<AgentCliUpdateAgent>() }
+  const call = {
+    agents,
+    updated: new Set<AgentCliUpdateAgent>(),
+    pending: new Set<Promise<AgentCliUpdateRunResult>>()
+  }
   answering.add(call)
+  const read = async (agent: AgentCliUpdateAgent): Promise<AgentCliUpdate | null> => {
+    const offer = await sharedCheck(agent, settings)
+    if (verify?.agents.has(agent)) {
+      const version = await checkThroughGate(agent, () =>
+        readOwnInstall(agent, settings, (cli) =>
+          blockedInstalls.has(installKey(cli))
+            ? Promise.resolve(null)
+            : installedVersion(agent, cli, 'fresh')
+        )
+      )
+      if (version) {
+        verify.versions[agent] = version
+      } else {
+        delete verify.versions[agent]
+      }
+    }
+    return offer
+  }
   try {
-    const updates = await Promise.all(agents.map((agent) => sharedCheck(agent, settings)))
-    // An agent updated while this was out is read again, after its update.
+    const updates = await Promise.all(agents.map(read))
     while (call.updated.size > 0) {
       const again = [...call.updated]
+      const pending = [...call.pending]
       call.updated.clear()
-      const fresh = await Promise.all(again.map((agent) => sharedCheck(agent, settings)))
+      call.pending.clear()
+      await Promise.allSettled(pending)
+      const fresh = await Promise.all(again.map(read))
       again.forEach((agent, index) => {
         updates[agents.indexOf(agent)] = fresh[index]
       })
-    }
-    if (verify) {
-      await Promise.all(
-        agents
-          .filter((agent) => verify.agents.has(agent))
-          .map((agent) =>
-            checkThroughGate(agent, async () => {
-              const cli = await findOwnAgentCli(agent, settings)
-              if (
-                cli &&
-                !blockedInstalls.has(installKey(cli)) &&
-                !installLocks.has(installKey(cli))
-              ) {
-                const version = await installedVersion(agent, cli, 'fresh')
-                if (
-                  version &&
-                  !blockedInstalls.has(installKey(cli)) &&
-                  !installLocks.has(installKey(cli))
-                ) {
-                  verify.versions[agent] = version
-                }
-              }
-            })
-          )
-      )
     }
     return updates.filter((update) => update !== null)
   } finally {
@@ -160,7 +136,9 @@ function sharedCheck(
 ): Promise<AgentCliUpdate | null> {
   let check = checks.get(agent)
   if (!check) {
-    check = checkThroughGate(agent, () => readAgentCliUpdate(agent, settings))
+    check = checkThroughGate(agent, () =>
+      readOwnInstall(agent, settings, (cli) => readAgentCliUpdate(agent, cli))
+    )
       .catch((error: unknown) => {
         console.warn(`[agent-cli-update] ${agent} not checked:`, error)
         return null
@@ -198,14 +176,18 @@ async function updateAgentCli(
     return { ok: false, output: `No eligible ${agent} installation was found on this computer.` }
   }
   const key = installKey(initial)
-  let lock = installLocks.get(key)
-  if (!lock) {
-    lock = { slots: new PrioritySemaphore(1), users: 0 }
-    installLocks.set(key, lock)
+  const pending = runs.get(agent)
+  for (const call of answering) {
+    for (const alias of call.agents) {
+      if (probedInstallKeys.get(alias) === key) {
+        call.updated.add(alias)
+        if (pending) {
+          call.pending.add(pending)
+        }
+      }
+    }
   }
-  lock.users++
-  const unlock = await lock.slots.acquire(0)
-  try {
+  return withCliInstall(key, 'write', async () => {
     const cli = await findOwnAgentCli(agent, settings)
     if (!cli || installKey(cli) !== key) {
       return {
@@ -216,13 +198,8 @@ async function updateAgentCli(
     if (blockedInstalls.has(key)) {
       return { ok: false, blocked: true, output: 'The previous updater may still be running.' }
     }
-    return await updateInstalledCli(agent, settings, cli, key)
-  } finally {
-    unlock()
-    if (--lock.users === 0) {
-      installLocks.delete(key)
-    }
-  }
+    return updateInstalledCli(agent, settings, cli, key)
+  })
 }
 
 async function updateInstalledCli(
@@ -239,7 +216,7 @@ async function updateInstalledCli(
         'Could not read the installed CLI version. Check that the command can start, then retry.'
     }
   }
-  const target = await latestRelease(agent, cli, version)
+  const target = await latestRelease(agent, cli, version, true)
   if (!target || !isValidAppVersion(target)) {
     return {
       ok: false,
@@ -287,9 +264,7 @@ async function updateInstalledCli(
   }
   const updated = await findOwnAgentCli(agent, settings).catch(() => null)
   const after =
-    updated && (installKey(updated) === key || updated.program === cli.program)
-      ? await installedVersion(agent, updated, 'fresh')
-      : null
+    updated && installKey(updated) === key ? await installedVersion(agent, updated, 'fresh') : null
   if (after && isValidAppVersion(after) && compareAppVersions(after, target) >= 0) {
     return { ok: true, verifiedVersion: after }
   }
