@@ -2569,6 +2569,22 @@ html.native-shell .app-layout {
   opacity: 1;
 }
 
+/* Translucent ancestors (disabled buttons at opacity-50, Radix disabled items, dimmed send-target rows)
+   multiply effective layer opacity away from the 0.9962 compositor sentinel; fall back to the stepped
+   CSS spin so those transient spinners never freeze. */
+:is(
+    button:disabled,
+    [aria-disabled='true'],
+    [data-disabled],
+    [data-agent-send-target='sending'],
+    [data-agent-send-target='disabled']
+  )
+  .native-loader-spin:not([data-animation-offscreen]) {
+  transform: none;
+  opacity: 1;
+  animation: agent-spinner-rotate 86400s steps(1036800, end) infinite;
+}
+
 .native-loader-grid-cell {
   contain: strict;
   will-change: transform;
@@ -2637,6 +2653,7 @@ html.native-shell .app-layout {
   }
   .native-loader-spin,
   .native-loader-grid .native-loader-grid-cell {
+    animation: none !important;
     transform: none !important;
     opacity: 1 !important;
   }
