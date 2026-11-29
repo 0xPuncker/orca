@@ -134,8 +134,10 @@ async function readFeed(feed: Feed): Promise<void> {
     }
   } finally {
     feed.reading = false
-    if (feed.rereadQueued) {
-      feed.rereadQueued = false
+    const queued = feed.rereadQueued
+    feed.rereadQueued = false
+    // Transcript callers also subscribe through their chat provider. The next viewer reads afresh.
+    if (queued && feed.listeners.size > 0) {
       void readFeed(feed)
     } else {
       schedule(feed)

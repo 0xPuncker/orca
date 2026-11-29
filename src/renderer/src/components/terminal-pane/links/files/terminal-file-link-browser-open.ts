@@ -12,6 +12,7 @@ import type {
   BrowserLinkOpenContext,
   BrowserOpenOutcome
 } from '@/lib/browser/navigation/browser-link-destination'
+import { terminalFileOpenFailure, type FileOpenFailure } from './terminal-file-open-failure'
 
 export async function openResolvedHtmlFileInBrowser(
   params: FileBrowserLinkTarget & {
@@ -56,44 +57,43 @@ type TerminalHtmlFileBrowserTarget = FileBrowserLinkTarget & {
   canOpenWithSystemDefault: boolean
   linkContext?: BrowserLinkOpenContext
   refuseOpenInSourceGroup?: () => boolean
+  onFailure: (failure: FileOpenFailure) => void
 }
 
 /** Returns true when the HTML link was opened or deliberately refused. */
 export function openTerminalHtmlFileInBrowser(params: TerminalHtmlFileBrowserTarget): boolean {
+  const complete = (outcome: BrowserOpenOutcome | null): void => {
+    if (outcome?.status === 'refused' || outcome?.status === 'unsupported') {
+      params.refuseOpenInSourceGroup?.()
+    }
+  }
+  const reportError = (error: unknown): void => params.onFailure(terminalFileOpenFailure(error))
   if (params.canOpenWithSystemDefault) {
-    void openResolvedHtmlFileInBrowser(params).then((outcome) => {
-      if (outcome?.status === 'refused' || outcome?.status === 'unsupported') {
-        params.refuseOpenInSourceGroup?.()
-      }
-    })
+    void openResolvedHtmlFileInBrowser(params).then(complete, reportError)
     return true
   }
 
-  const plan = getWorkspaceFilePreviewPlan(
-    useAppStore.getState(),
-    params.worktreeId,
-    params.filePath
-  )
+  const state = useAppStore.getState()
+  const plan = getWorkspaceFilePreviewPlan(state, params.worktreeId, params.filePath)
   if (plan.status !== 'doc-preview') {
     return false
   }
-  if (!params.linkContext) {
-    activateAndRevealWorkspace(params.worktreeId, { providesInitialSurface: true })
+  if (params.linkContext) {
+    void openPlannedFileBrowserLink(
+      state,
+      params,
+      plan,
+      params.linkContext,
+      (current) =>
+        getWorkspaceFilePreviewPlan(current, params.worktreeId, params.filePath).status ===
+        'doc-preview'
+    ).then(complete, reportError)
+    return true
   }
+  activateAndRevealWorkspace(params.worktreeId, { providesInitialSurface: true })
   openFileInBrowserTab({
     filePath: params.filePath,
-    worktreeId: params.worktreeId,
-    ...(params.linkContext ? { fileExecutionHostId: params.fileExecutionHostId } : {}),
-    ...(params.linkContext
-      ? {
-          linkContext: params.linkContext,
-          onLinkOutcome: (outcome) => {
-            if (outcome.status === 'refused' || outcome.status === 'unsupported') {
-              params.refuseOpenInSourceGroup?.()
-            }
-          }
-        }
-      : {})
+    worktreeId: params.worktreeId
   })
   return true
 }

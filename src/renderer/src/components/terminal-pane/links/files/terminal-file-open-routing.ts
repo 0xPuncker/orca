@@ -3,12 +3,8 @@ import {
   downloadRemoteTerminalFile,
   downloadRemoteTerminalFolder
 } from './terminal-remote-file-download-open'
-import { isMissingRuntimePathError } from '@/runtime/files/metadata/runtime-file-metadata-client'
 import { useAppStore } from '@/store/index'
-import {
-  activateAndRevealWorkspace,
-  activateAndRevealWorktree
-} from '@/lib/workspace/activation/worktree-activation'
+import { activateAndRevealWorkspace } from '@/lib/workspace/activation/worktree-activation'
 import {
   resolveKnownWorktreeRootPathLink,
   terminalFileSourceHost
@@ -31,7 +27,8 @@ import {
 } from '../../host-files/terminal-host-workspace-file'
 import type { HostWorkspaceFile } from '../../host-files/terminal-host-workspace-file'
 import { captureEditorOpenLinkIntent } from '@/store/slices/editor/tabs/editor-open-target-group'
-import { beginLinkOpenRequest as reserveDetectedFilePathOpenTurn } from '@/lib/links/link-open-request'
+import { beginTerminalFileOpenRequest } from './terminal-file-open-request'
+import { terminalFileOpenFailure } from './terminal-file-open-failure'
 import { openTerminalHtmlFileInBrowser } from './terminal-file-link-browser-open'
 import { refuseOpenInGroupRequest } from './terminal-file-open-in-group-toast'
 import { isExplicitEditorScopeKept, openLinkedFileInEditor } from './terminal-file-link-editor-open'
@@ -41,7 +38,7 @@ import { httpLinkDirectClickDestination } from '@/lib/browser/navigation/http-li
 import type { HttpLinkDestination } from '@/lib/browser/navigation/http-link-destinations'
 import { isHtmlFilePath, localHtmlFileDestinations } from './local-html-file-destinations'
 import type { FileOpenFailure } from './terminal-file-open-failure'
-import { openDetectedFolder } from './terminal-folder-open'
+import { openDetectedFolder, openKnownWorktreeRoot } from './terminal-folder-open'
 
 type TerminalFileOpenDeps = {
   worktreeId: string
@@ -57,6 +54,8 @@ type TerminalFileOpenDeps = {
   /** The paired-server terminal that printed the link; lets its host grant a file outside workspaces. */
   terminalHandle?: string | null
   hostFileOnly?: boolean
+  /** A physical click can be held in wrapped-path probing before this dispatcher sees it. */
+  isCurrentRequest?: () => boolean
   /** Reports a path that could not be verified before opening; skipped once a later open supersedes it. */
   onOpenFailure?: (failure: FileOpenFailure) => void
   /** The tab that owns the link; editor opens place themselves relative to its group. */
@@ -81,7 +80,15 @@ export function openDetectedFilePath(
     worktreePath,
     terminalLinkWslDistro(deps.wslDistro, runtimeEnvironmentId)
   )
-  const isCurrentRequest = reserveDetectedFilePathOpenTurn()
+  const isCurrentRequest = deps.isCurrentRequest ?? beginTerminalFileOpenRequest()
+  if (!isCurrentRequest()) {
+    return
+  }
+  const reportFailure = (failure: FileOpenFailure): void => {
+    if (isCurrentRequest()) {
+      deps.onOpenFailure?.(failure)
+    }
+  }
   const explicitGroupRequest =
     deps.openInSourceGroup === true || deps.openInSourceGroupSurface !== undefined
   // Why: capture at activation; focus may move while the host resolves the path.
@@ -93,7 +100,9 @@ export function openDetectedFilePath(
   )
   const refuseExplicitNonEditorRoute = (): boolean =>
     refuseOpenInGroupRequest(mappedFilePath, explicitGroupRequest, isCurrentRequest)
-  const linkContext = deps.sourceTabId ? { linkIntent, isCurrentRequest } : undefined
+  const linkContext = deps.sourceTabId
+    ? { linkIntent, isCurrentRequest, canReveal: isCurrentRequest }
+    : undefined
   if (explicitGroupRequest && !linkIntent) {
     refuseExplicitNonEditorRoute()
     return
@@ -114,7 +123,7 @@ export function openDetectedFilePath(
         return
       }
       // Why: with no owner the host is unknown — refuse rather than touch this machine's files.
-      deps.onOpenFailure?.({
+      reportFailure({
         verdict: 'unverifiable',
         error: new Error('The terminal workspace host could not be determined')
       })
@@ -127,56 +136,38 @@ export function openDetectedFilePath(
         fileContext
       )
       if (worktreeRootLink) {
-        if (refuseExplicitNonEditorRoute()) {
-          return
-        }
-        // Switch root workspace for SSH/runtime paths without local auth/stat; coalesce provider and fallback clicks.
-        await Promise.resolve()
-        if (!isCurrentRequest()) {
-          return
-        }
-        activateAndRevealWorktree(worktreeRootLink.id, {
-          executionHostId: worktreeRootLink.executionHostId
-        })
+        await openKnownWorktreeRoot(worktreeRootLink, isCurrentRequest, refuseExplicitNonEditorRoute)
         return
       }
     }
 
-    try {
-      const linkOwner = await resolveHostWorkspaceFile(fileContext, mappedFilePath, {
-        ...deps,
-        openWithSystemDefault
-      })
-      if (linkOwner?.kind === 'grant') {
-        hostGrant = hostGrantedEditorFields(linkOwner)
-        mappedFilePath = linkOwner.absolutePath
-        statResult = { isDirectory: false, escapesWorktree: true }
-      } else if (linkOwner?.kind === 'client') {
-        clientLocal = true
-        fileContext = {
-          ...fileContext,
-          target: CLIENT_LOCAL_FILE_TARGET,
-          connectionId: undefined
-        }
-        statResult = { isDirectory: linkOwner.isDirectory, escapesWorktree: false }
-      } else if (linkOwner) {
-        hostWorkspaceFile = linkOwner
-        // Why: the host already stat'ed the path inside the workspace that holds it; open it there.
-        ;({ worktreeId, worktreePath, absolutePath: mappedFilePath } = hostWorkspaceFile)
-        fileContext = { ...fileContext, worktreeId, worktreePath }
-        statResult = { isDirectory: hostWorkspaceFile.isDirectory, escapesWorktree: false }
-      } else {
-        statResult = await statUserOpenedPath(fileContext, mappedFilePath)
+    const linkOwner = await resolveHostWorkspaceFile(fileContext, mappedFilePath, {
+      ...deps,
+      openWithSystemDefault
+    })
+    if (linkOwner?.kind === 'grant') {
+      hostGrant = hostGrantedEditorFields(linkOwner)
+      mappedFilePath = linkOwner.absolutePath
+      statResult = { isDirectory: false, escapesWorktree: true }
+    } else if (linkOwner?.kind === 'client') {
+      clientLocal = true
+      fileContext = {
+        ...fileContext,
+        target: CLIENT_LOCAL_FILE_TARGET,
+        connectionId: undefined
       }
-    } catch (error) {
-      if (isCurrentRequest() && deps.onOpenFailure) {
-        // Why: loss of contact with the host is not evidence the file is gone.
-        deps.onOpenFailure({
-          verdict: isMissingRuntimePathError(error) ? 'missing' : 'unverifiable',
-          error
-        })
+      statResult = { isDirectory: linkOwner.isDirectory, escapesWorktree: false }
+    } else if (linkOwner) {
+      hostWorkspaceFile = linkOwner
+      // Why: the host already stat'ed the path inside the workspace that holds it; open it there.
+      ;({ worktreeId, worktreePath, absolutePath: mappedFilePath } = hostWorkspaceFile)
+      fileContext = { ...fileContext, worktreeId, worktreePath }
+      statResult = { isDirectory: hostWorkspaceFile.isDirectory, escapesWorktree: false }
+    } else {
+      if (!isCurrentRequest()) {
+        return
       }
-      return
+      statResult = await statUserOpenedPath(fileContext, mappedFilePath)
     }
 
     if (!isCurrentRequest()) {
@@ -192,7 +183,7 @@ export function openDetectedFilePath(
     if (deps.downloadOnly) {
       await (statResult.isDirectory
         ? downloadRemoteTerminalFolder(fileContext, mappedFilePath)
-        : downloadRemoteTerminalFile(fileContext, mappedFilePath, hostGrant))
+        : downloadRemoteTerminalFile(fileContext, mappedFilePath, hostGrant, isCurrentRequest))
       return
     }
     // Remote hints promise Orca before resolution; explicit group requests must reach HTML branch to be refused.
@@ -212,15 +203,15 @@ export function openDetectedFilePath(
     if (opensWithSystemDefault && canOpenWithSystemDefault && !statResult.isDirectory) {
       // Shift+Cmd/Ctrl follows URL-link behavior and OS file associations without new editor settings.
       const location = line === null ? undefined : { line, column: column ?? undefined }
-      if (await window.api.shell.openFilePath(mappedFilePath, LOCAL_EXECUTION_HOST_ID, location)) {
+      if (
+        (await window.api.shell.openFilePath(mappedFilePath, LOCAL_EXECUTION_HOST_ID, location)) ||
+        !isCurrentRequest()
+      ) {
         return
       }
     }
 
     if (statResult.isDirectory) {
-      if (refuseExplicitNonEditorRoute()) {
-        return
-      }
       await openDetectedFolder({
         folderPath: mappedFilePath,
         worktreeId,
@@ -228,12 +219,8 @@ export function openDetectedFilePath(
         hostWorkspaceFile,
         sourceHostId: sourceFileHostId,
         openWithSystemDefault: canOpenWithSystemDefault,
-        onFailure: (failure) => {
-          // Why: the OS open is awaited, so a newer click may own the toast by now.
-          if (isCurrentRequest()) {
-            deps.onOpenFailure?.(failure)
-          }
-        }
+        refuseEditorGroup: explicitGroupRequest ? refuseExplicitNonEditorRoute : undefined,
+        onFailure: reportFailure
       })
       return
     }
@@ -241,7 +228,10 @@ export function openDetectedFilePath(
     // Shift+Cmd/Ctrl must match popover’s Download & open with default app; OS cannot directly launch remote paths.
     if (openWithSystemDefault && !canOpenWithSystemDefault) {
       const download = { grant: hostGrant, isCurrent: isCurrentRequest }
-      if (await downloadAndOpenRemoteTerminalFile(fileContext, mappedFilePath, download)) {
+      if (
+        (await downloadAndOpenRemoteTerminalFile(fileContext, mappedFilePath, download)) ||
+        !isCurrentRequest()
+      ) {
         return
       }
     }
@@ -262,6 +252,7 @@ export function openDetectedFilePath(
           canOpenWithSystemDefault,
           ...(linkContext && !clientLocal ? { fileExecutionHostId } : {}),
           linkContext,
+          onFailure: reportFailure,
           ...(explicitGroupRequest ? { refuseOpenInSourceGroup: refuseExplicitNonEditorRoute } : {})
         })
       ) {
@@ -329,5 +320,5 @@ export function openDetectedFilePath(
     if (!opened) {
       refuseExplicitNonEditorRoute()
     }
-  })()
+  })().catch((error: unknown) => reportFailure(terminalFileOpenFailure(error)))
 }
