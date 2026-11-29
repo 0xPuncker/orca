@@ -5,7 +5,7 @@ import {
   printOrchestrationResult,
   renderOrchestrationArgv
 } from '../agent-view'
-import { WORKER_SHOW_VIEW } from './worker-agent-views'
+import { describeWorkerContinuation, WORKER_SHOW_VIEW } from './worker-agent-views'
 import type { WorkerShowResult } from './worker-view-results'
 import {
   getOptionalPositiveIntegerFlag,
@@ -54,6 +54,10 @@ export const ORCHESTRATION_WORKER_OBSERVATION_HANDLERS: Record<string, CommandHa
           `Agent liveness: ${value.projection.liveness.verdict}`,
           `Next action: ${renderOrchestrationArgv(value.projection.nextAction.argv) ?? 'none'}`
         )
+        const continuation = describeWorkerContinuation(value.projection.continuation)
+        if (continuation) {
+          lines.push(`Continuation: ${continuation}`)
+        }
         // `input` is a question the worker asked that awaits an answer, as worker-list shows.
         if (value.projection.attention) {
           lines.push(`Attention: ${value.projection.attention.categories.join(',') || 'none'}`)
