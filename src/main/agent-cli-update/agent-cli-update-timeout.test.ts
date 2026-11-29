@@ -1,4 +1,4 @@
-import { chmodSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { chmodSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
@@ -6,6 +6,9 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 const { findOwnAgentCli } = vi.hoisted(() => ({ findOwnAgentCli: vi.fn() }))
 
 vi.mock('./agent-cli-own-install', () => ({ findOwnAgentCli }))
+vi.mock('../agent-launch/preflight/agent-cli-version-probe', () => ({
+  readAgentCliVersion: async () => ({ version: '1.0.0' })
+}))
 vi.mock('../native-chat/agent-model-catalog/agent-model-catalog-input-stamp', () => ({
   agentModelCatalogInputStamp: async () => 'launcher'
 }))
@@ -41,17 +44,17 @@ afterEach(() => {
   rmSync(dir, { recursive: true, force: true })
 })
 
-/** Runs the update through a fake `claude` whose update is `body`; returns the result and fake seconds it took. */
-async function runFakeUpdater(body: string) {
+/** Runs the update through a fake `copilot` whose update is `body`; returns the result and fake seconds it took. */
+async function runFakeUpdater(body: string, childOutput = '') {
   dir = mkdtempSync(join(tmpdir(), 'agent-cli-update-timeout-'))
-  const program = join(dir, 'claude')
+  const program = join(dir, 'copilot')
   writeFileSync(
     program,
     [
       '#!/bin/sh',
       'if [ "$1" = "--version" ]; then echo "1.0.0"; exit 0; fi',
       // A child that keeps the updater's output open for good.
-      `sleep 100000 & echo "$$ $!" > '${join(dir, 'pids')}'`,
+      `sleep 100000 ${childOutput} & echo "$$ $!" > '${join(dir, 'pids')}'`,
       body
     ].join('\n')
   )
@@ -60,15 +63,17 @@ async function runFakeUpdater(body: string) {
     program,
     realPath: program,
     env: { PATH: process.env.PATH ?? '' },
-    command: 'claude',
+    command: 'copilot',
     version: { prefixArgs: [], env: { PATH: process.env.PATH ?? '' } }
   })
   vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
   let settled = false
   let seconds = 0
-  const run = runAgentCliUpdate('claude', {}).finally(() => {
+  const run = runAgentCliUpdate('copilot', {}).finally(() => {
     settled = true
   })
+  const pidFile = join(dir, 'pids')
+  await vi.waitFor(() => expect(existsSync(pidFile)).toBe(true), { timeout: 10_000 })
   // Steps the fake clock while the real processes answer in between.
   await vi.waitFor(
     async () => {
@@ -78,7 +83,7 @@ async function runFakeUpdater(body: string) {
     },
     { timeout: 25_000, interval: 5 }
   )
-  const [updater, child] = readFileSync(join(dir, 'pids'), 'utf8').trim().split(' ').map(Number)
+  const [updater, child] = readFileSync(pidFile, 'utf8').trim().split(' ').map(Number)
   return { result: await run, seconds, updater, child }
 }
 
@@ -100,8 +105,17 @@ describe('runAgentCliUpdate', () => {
     'settles soon after the updater exits even when a child it left holds its output',
     async () => {
       const { result, seconds, child } = await runFakeUpdater('exit 0')
-      expect(seconds).toBeLessThan(30)
+      expect(seconds).toBeLessThan(150)
       expect(result.ok ? '' : result.output).toContain('left a process holding its output')
+      expect(alive(child)).toBe(false)
+    },
+    30_000
+  )
+  it.skipIf(process.platform === 'win32')(
+    'stops a Copilot child even when it no longer holds the updater pipes',
+    async () => {
+      const { result, child } = await runFakeUpdater('exit 0', '>/dev/null 2>&1')
+      expect(result).toMatchObject({ ok: false })
       expect(alive(child)).toBe(false)
     },
     30_000

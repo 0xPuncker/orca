@@ -1,4 +1,4 @@
-import { createElement, useCallback, useMemo } from 'react'
+import { createElement, useCallback, useEffect, useMemo, useRef } from 'react'
 import { translate } from '@/i18n/i18n'
 import type { Translate } from '@/i18n/use-translate'
 import {
@@ -20,24 +20,38 @@ export function useNativeChatCliUpdate(
   const {
     update,
     run,
+    canStart,
     start: startUpdate,
     openFailure: openUpdateFailure
   } = useAgentCliUpdate(target, agent)
-  const start = useCallback(
-    () =>
-      startUpdate().then((updated) => {
+  const pending = useRef<Promise<boolean> | null>(null)
+  useEffect(
+    () => () => {
+      pending.current = null
+    },
+    [startUpdate]
+  )
+  const start = useCallback(() => {
+    if (pending.current) {
+      return pending.current
+    }
+    const request = startUpdate().then((updated) => {
+      if (pending.current === request) {
+        pending.current = null
         if (updated) {
           onUpdated()
         }
-        return updated
-      }),
-    [startUpdate, onUpdated]
-  )
+      }
+      return updated
+    })
+    pending.current = request
+    return request
+  }, [startUpdate, onUpdated])
   const openFailure = useCallback(() => openUpdateFailure(start), [openUpdateFailure, start])
   const supported = isAgentCliUpdateAgent(agent)
   return useMemo(
-    () => (supported ? { update, run, start, openFailure } : null),
-    [supported, update, run, start, openFailure]
+    () => (supported ? { update, run, canStart, start, openFailure } : null),
+    [supported, update, run, canStart, start, openFailure]
   )
 }
 
@@ -51,7 +65,7 @@ export function nativeChatCliUpdateAction(
   if (!tooOld || !update) {
     return undefined
   }
-  const running = update.run?.phase === 'running'
+  const running = update.run?.phase === 'running' || update.run?.phase === 'queued'
   const failed = update.run?.phase === 'failed'
   return {
     label: running
@@ -59,7 +73,7 @@ export function nativeChatCliUpdateAction(
       : failed
         ? t('agentCliUpdate.tryAgain', 'Try again')
         : t('agentCliUpdate.update', 'Update'),
-    disabled: running,
+    disabled: running || !update.canStart,
     onClick: () => void update.start(),
     ...(failed
       ? { status: createElement(AgentCliUpdateFailedChip, { onOpen: update.openFailure }) }

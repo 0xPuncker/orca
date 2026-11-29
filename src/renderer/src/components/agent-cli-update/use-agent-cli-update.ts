@@ -2,6 +2,7 @@ import { useCallback } from 'react'
 import { useAppStore } from '@/store/index'
 import {
   agentCliUpdateHostKey,
+  agentCliUpdateHostOnline,
   agentCliUpdateHostTarget,
   type AgentCliUpdateRun
 } from '@/store/slices/runtime-host-updates/agent-cli-updates'
@@ -10,12 +11,17 @@ import {
   type AgentCliUpdate
 } from '../../../../shared/agent-launch/installation/agent-cli-update'
 import { openAgentCliUpdateFailure } from './agent-cli-update-failure-modal'
+import {
+  agentCliUpdateBusy,
+  agentCliUpdateStartable
+} from '../../../../shared/agent-launch/installation/agent-cli-update-runs'
 import type { RuntimeClientTarget } from '../../../../shared/remote-runtime/host-catalog/runtime-client-target'
 
 export type AgentCliUpdateView = {
   /** Set while the user's own CLI on this host is behind its latest release. */
   update: AgentCliUpdate | null
-  run: AgentCliUpdateRun | null
+  run: Exclude<AgentCliUpdateRun, { phase: 'verified' }> | null
+  canStart: boolean
   /** The one update action every entry point shares; resolves true once the CLI is current. */
   start: () => Promise<boolean>
   /** Opens the failed run's dialog; its Try again calls `tryAgain`, else `start`. */
@@ -30,13 +36,25 @@ export function useAgentCliUpdate(
   const key = target ? agentCliUpdateHostKey(target) : null
   const supported = agent !== undefined && isAgentCliUpdateAgent(agent) ? agent : null
   const host = useAppStore((s) => (key === null ? undefined : s.agentCliUpdates.get(key)))
-  const start = useCallback(
-    () =>
-      key === null || supported === null
-        ? Promise.resolve(false)
-        : useAppStore.getState().runAgentCliUpdate(agentCliUpdateHostTarget(key), supported),
-    [key, supported]
-  )
+  const online = useAppStore((s) => key !== null && agentCliUpdateHostOnline(s, key))
+  const update = (supported && host?.updates.find((entry) => entry.agent === supported)) || null
+  const recorded = (supported && host?.runs[supported]) || null
+  const run = recorded?.phase === 'verified' ? null : recorded
+  const start = useCallback(() => {
+    const state = useAppStore.getState()
+    if (key === null || !supported || !agentCliUpdateHostOnline(state, key)) {
+      return Promise.resolve(false)
+    }
+    const current = state.agentCliUpdates.get(key)
+    const row = {
+      agent: supported,
+      update: current?.updates.find((entry) => entry.agent === supported) ?? null,
+      run: current?.runs[supported] ?? null
+    }
+    return agentCliUpdateBusy(row) || agentCliUpdateStartable(row)
+      ? state.runAgentCliUpdate(agentCliUpdateHostTarget(key), supported)
+      : Promise.resolve(false)
+  }, [key, supported])
   const openFailure = useCallback(
     (tryAgain?: () => unknown) => {
       if (key !== null && supported !== null) {
@@ -46,8 +64,9 @@ export function useAgentCliUpdate(
     [key, supported, start]
   )
   return {
-    update: (supported && host?.updates.find((entry) => entry.agent === supported)) || null,
-    run: (supported && host?.runs[supported]) || null,
+    update,
+    run,
+    canStart: !!supported && online && agentCliUpdateStartable({ agent: supported, update, run }),
     start,
     openFailure
   }

@@ -3,12 +3,16 @@
 import { z } from 'zod'
 import { lazyZodSchema } from '../../shared/schema/lazy-zod-schema'
 import { getMainHttpClient } from '../network/http-client'
-import { CLAUDE_MANAGED_RUNTIME } from '../claude/managed-runtime/claude-managed-runtime'
+import {
+  CLAUDE_MANAGED_RUNTIME,
+  fetchClaudeChannelVersion
+} from '../claude/managed-runtime/claude-managed-runtime'
 import { isMuslHost } from '../node-runtime/linux-libc-probe'
 
 /** Where an agent publishes the release its own update command installs. */
 export type AgentCliReleaseSource =
-  | { kind: 'claude' }
+  | { kind: 'claude'; channel?: 'stable' }
+  | { kind: 'brew'; keg: string; cask: boolean }
   | { kind: 'npm'; package: string }
   | { kind: 'github'; repo: string; tagPrefix: string }
   | { kind: 'acp-registry'; id: string }
@@ -24,6 +28,9 @@ export const RELEASE_LOOKUP_TIMEOUT_MS = 10_000
 const VERSION = /^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$/
 
 const npmLatestSchema = lazyZodSchema(() => z.object({ version: z.string().regex(VERSION) }))
+const brewFormulaSchema = lazyZodSchema(() =>
+  z.object({ versions: z.object({ stable: z.string().regex(VERSION) }) })
+)
 const githubReleaseSchema = lazyZodSchema(() => z.object({ tag_name: z.string() }))
 const agyManifestSchema = lazyZodSchema(() => z.object({ version: z.string().regex(VERSION) }))
 // Other entries may change shape; only the agents Orca reads must parse.
@@ -143,7 +150,25 @@ async function refreshClaudeLatest(): Promise<string | null> {
 export async function latestAgentCliRelease(source: AgentCliReleaseSource): Promise<string | null> {
   switch (source.kind) {
     case 'claude':
+      if (source.channel === 'stable') {
+        return lookUpVersion('Claude stable', () =>
+          fetchClaudeChannelVersion('stable', AbortSignal.timeout(RELEASE_LOOKUP_TIMEOUT_MS)).then(
+            (version) => npmLatestSchema.parse({ version }).version
+          )
+        )
+      }
       return refreshClaudeLatest()
+    case 'brew': {
+      const type = source.cask ? 'cask' : 'formula'
+      return lookUpVersion(`Brew ${type} ${source.keg}`, async () => {
+        const reply = await fetchJson(
+          `https://formulae.brew.sh/api/${type}/${encodeURIComponent(source.keg)}.json`
+        )
+        return source.cask
+          ? npmLatestSchema.parse(reply).version
+          : brewFormulaSchema.parse(reply).versions.stable
+      })
+    }
     case 'npm':
       return lookUpVersion(`npm ${source.package}`, () => npmLatest(source.package))
     case 'github':

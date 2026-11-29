@@ -36,7 +36,6 @@ describe('checkAgentCliUpdatesOnOpen', () => {
   beforeEach(() => {
     callRuntimeRpc.mockReset()
     vi.useFakeTimers({ toFake: ['Date'] })
-    // Past any interval an earlier test started; the slice keeps its check times per module.
     hour += 1
     vi.setSystemTime(Date.now() + hour * 60 * 60_000)
   })
@@ -187,7 +186,7 @@ describe('runAgentCliUpdate', () => {
     let answer = (): void => {}
     callRuntimeRpc.mockReturnValue(
       new Promise((resolve) => {
-        answer = () => resolve({ ok: true })
+        answer = () => resolve({ ok: true, verifiedVersion: '2.0.0' })
       })
     )
     const store = createTestStore()
@@ -198,7 +197,10 @@ describe('runAgentCliUpdate', () => {
 
     answer()
     await vi.waitFor(() =>
-      expect(store.getState().agentCliUpdates.get('')).toEqual({ updates: [], runs: {} })
+      expect(store.getState().agentCliUpdates.get('')).toMatchObject({
+        updates: [],
+        runs: { claude: { phase: 'verified' } }
+      })
     )
   })
 
@@ -206,7 +208,10 @@ describe('runAgentCliUpdate', () => {
     callRuntimeRpc.mockReset()
     const answers: (() => void)[] = []
     callRuntimeRpc.mockImplementation(
-      () => new Promise((resolve) => answers.push(() => resolve({ ok: true })))
+      () =>
+        new Promise((resolve) =>
+          answers.push(() => resolve({ ok: true, verifiedVersion: '2.0.0' }))
+        )
     )
     const store = createTestStore()
     const agents = ['claude', 'codex', 'grok', 'opencode'] as const
@@ -228,5 +233,37 @@ describe('runAgentCliUpdate', () => {
     await vi.waitFor(() => expect(answers).toHaveLength(4))
     answers[3]()
     expect(await Promise.all(runs)).toEqual([true, true, true, true])
+  })
+  it('does not dispatch a queued installer to a replacement peer under the same ID', async () => {
+    callRuntimeRpc.mockReset()
+    const replies: (() => void)[] = []
+    callRuntimeRpc.mockImplementation(
+      () =>
+        new Promise((resolve) =>
+          replies.push(() => resolve({ ok: true, verifiedVersion: '2.0.0' }))
+        )
+    )
+    const store = createTestStore()
+    const agents = ['claude', 'codex', 'copilot', 'opencode'] as const
+    const target = agentCliUpdateHostTarget('peer')
+    store.getState().setRuntimeEnvironments([publicRuntimeEnvironment({ id: 'peer' })])
+    store.setState({
+      runtimeStatusByEnvironmentId: new Map([['peer', hostStatus()]]),
+      agentCliUpdates: new Map([
+        ['peer', { updates: agents.map((agent) => ({ ...stale, agent })), runs: {} }]
+      ])
+    })
+    const runs = agents.map((agent) => store.getState().runAgentCliUpdate(target, agent))
+    await vi.waitFor(() => expect(replies).toHaveLength(3))
+    expect(store.getState().agentCliUpdates.get('peer')?.runs.opencode?.phase).toBe('queued')
+
+    store
+      .getState()
+      .setRuntimeEnvironments([publicRuntimeEnvironment({ id: 'peer', pairingRevision: 2 })])
+    store.setState({ runtimeStatusByEnvironmentId: new Map([['peer', hostStatus()]]) })
+    replies.forEach((reply) => reply())
+    expect(await Promise.all(runs)).toEqual([false, false, false, false])
+    expect(replies).toHaveLength(3)
+    expect(store.getState().agentCliUpdates.has('peer')).toBe(false)
   })
 })

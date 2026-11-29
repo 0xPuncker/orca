@@ -1,5 +1,5 @@
 import { Fragment, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
-import { Check, CircleAlert, Loader2 } from 'lucide-react'
+import { Check, CircleAlert, CircleHelp, Loader2, WifiOff } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Collapsible, CollapsibleContent } from '@/components/ui/collapsible'
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
@@ -14,12 +14,13 @@ const COPIED_MS = 1200
 /** One CLI in the toast's list. */
 export type AgentCliUpdateToastItem = {
   key: string
+  hostKey?: string
   /** Heading shown before the first row of a host; null when no host heading is needed. */
   hostLabel: string | null
   agent: AgentCliUpdateAgent
   from: string
   to: string
-  status: 'idle' | 'queued' | 'running' | 'failed' | 'done'
+  status: 'idle' | 'queued' | 'running' | 'failed' | 'done' | 'unknown' | 'offline' | 'blocked'
   /** Set for a CLI Orca can't update: the command the user runs in a terminal. */
   manualCommand: string | null
   onOpenFailure?: () => void
@@ -29,49 +30,75 @@ function Heading({ children }: { children: ReactNode }): React.JSX.Element {
   return <div className="px-2 pt-2 pb-1 text-2xs font-medium text-muted-foreground">{children}</div>
 }
 
-function CopyButton({ command }: { command: string }): React.JSX.Element {
+function CopyButton({
+  command,
+  item
+}: {
+  command: string
+  item: AgentCliUpdateToastItem
+}): React.JSX.Element {
   const t = useTranslate()
   const [copied, setCopied] = useState(false)
   const timer = useRef<number | null>(null)
+  const request = useRef(0)
   useEffect(
     () => () => {
+      request.current++
       if (timer.current !== null) {
         window.clearTimeout(timer.current)
       }
     },
     []
   )
+  const cli = agentCliProductName(item.agent, t, 'short')
+  const host = item.hostLabel ?? item.hostKey
   return (
-    <Button
-      type="button"
-      variant="ghost"
-      size="xs"
-      className="-my-1"
-      onClick={() =>
-        void copyAgentCliUpdateCommand(command, t, { announce: false }).then((ok) => {
-          if (!ok) {
-            return
+    <Tooltip>
+      <TooltipTrigger asChild>
+        <Button
+          type="button"
+          variant="ghost"
+          size="xs"
+          className="-my-1 px-0"
+          aria-label={
+            item.hostKey && host
+              ? t('agentCliUpdate.copyForHost', 'Copy {{cli}} command for {{host}}', { cli, host })
+              : t('agentCliUpdate.copyForLocal', 'Copy {{cli}} command for this computer', { cli })
           }
-          setCopied(true)
-          if (timer.current !== null) {
-            window.clearTimeout(timer.current)
-          }
-          timer.current = window.setTimeout(() => setCopied(false), COPIED_MS)
-        })
-      }
-    >
-      {/* Polite, so screen readers hear Copied as the toast would have said it. */}
-      <span aria-live="polite">
-        {copied ? t('agentCliUpdate.copied', 'Copied') : t('agentCliUpdate.copyCommand', 'Copy')}
-      </span>
-    </Button>
+          onClick={() => {
+            const id = ++request.current
+            void copyAgentCliUpdateCommand(command, t, { announce: false }).then((ok) => {
+              if (!ok || request.current !== id) {
+                return
+              }
+              setCopied(true)
+              if (timer.current !== null) {
+                window.clearTimeout(timer.current)
+              }
+              timer.current = window.setTimeout(() => setCopied(false), COPIED_MS)
+            })
+          }}
+        >
+          <span aria-live="polite">
+            {copied
+              ? t('agentCliUpdate.copied', 'Copied')
+              : t('agentCliUpdate.copyCommand', 'Copy')}
+          </span>
+        </Button>
+      </TooltipTrigger>
+      <TooltipContent side="top">
+        {item.hostKey && host
+          ? t('agentCliUpdate.runInHostTerminal', 'Run in {{host}} terminal', { host })
+          : t('agentCliUpdate.runInLocalTerminal', 'Run in local terminal')}
+      </TooltipContent>
+    </Tooltip>
   )
 }
 
 function Status({ item }: { item: AgentCliUpdateToastItem }): React.JSX.Element | null {
   const t = useTranslate()
-  if (item.manualCommand) {
-    return <CopyButton command={item.manualCommand} />
+  if (item.manualCommand && item.status !== 'blocked') {
+    return <CopyButton key={item.manualCommand} command={item.manualCommand} item={item} />
   }
   switch (item.status) {
     case 'queued':
@@ -82,10 +109,40 @@ function Status({ item }: { item: AgentCliUpdateToastItem }): React.JSX.Element 
       )
     case 'running':
       return (
-        <Loader2 className="size-3.5 animate-spin text-muted-foreground motion-reduce:animate-none" />
+        <Loader2
+          role="img"
+          aria-label={t('agentCliUpdate.updating', 'Updating…')}
+          className="size-3.5 animate-spin text-muted-foreground motion-reduce:animate-none"
+        />
       )
     case 'done':
-      return <Check className="size-3.5 text-status-success" />
+      return (
+        <Check
+          role="img"
+          aria-label={t('agentCliUpdate.updated', 'Updated')}
+          className="size-3.5 text-status-success"
+        />
+      )
+    case 'unknown':
+    case 'offline': {
+      const Icon = item.status === 'offline' ? WifiOff : CircleHelp
+      const label =
+        item.status === 'offline'
+          ? t('agentCliUpdate.hostOffline', 'Host offline')
+          : t('agentCliUpdate.notConfirmed', 'Not confirmed')
+      return (
+        <Tooltip>
+          <TooltipTrigger asChild>
+            <span className="inline-flex text-muted-foreground">
+              <Icon aria-hidden className="size-3.5" />
+              <span className="sr-only">{label}</span>
+            </span>
+          </TooltipTrigger>
+          <TooltipContent side="top">{label}</TooltipContent>
+        </Tooltip>
+      )
+    }
+    case 'blocked':
     case 'failed':
       return item.onOpenFailure ? (
         <Tooltip>
@@ -96,7 +153,9 @@ function Status({ item }: { item: AgentCliUpdateToastItem }): React.JSX.Element 
               size="icon-xs"
               // The glyph, not the hit area, ends on the column edge.
               className="-mr-[5px]"
-              aria-label={t('agentCliUpdate.failedChipLabel', 'Update failed: view error')}
+              aria-label={t('agentCliUpdate.rowFailureDetails', '{{cli}} update: view error', {
+                cli: agentCliProductName(item.agent, t, 'short')
+              })}
               onClick={item.onOpenFailure}
             >
               <CircleAlert className="size-3.5" />
@@ -116,18 +175,23 @@ function Status({ item }: { item: AgentCliUpdateToastItem }): React.JSX.Element 
 
 function Row({ item }: { item: AgentCliUpdateToastItem }): React.JSX.Element {
   const t = useTranslate()
+  const versions = t('agentCliUpdate.versions', '{{installed}} → {{latest}}', {
+    installed: item.from,
+    latest: item.to
+  })
   return (
     <div className="flex h-8 items-center gap-2.5 px-2">
-      <span className="min-w-0 flex-1 truncate text-[13px]">
+      <span className="min-w-[88px] flex-1 truncate text-[13px]">
         {agentCliProductName(item.agent, t, 'short')}
       </span>
-      <span className="shrink-0 text-xs text-muted-foreground tabular-nums">
-        {t('agentCliUpdate.versions', '{{installed}} → {{latest}}', {
-          installed: item.from,
-          latest: item.to
-        })}
-      </span>
-      {/* One fixed trailing column in every state, so versions end on the same edge. */}
+      <Tooltip>
+        <TooltipTrigger asChild>
+          <span className="min-w-0 max-w-[45%] truncate text-xs text-muted-foreground tabular-nums">
+            {versions}
+          </span>
+        </TooltipTrigger>
+        <TooltipContent side="top">{versions}</TooltipContent>
+      </Tooltip>
       <span className="flex w-14 shrink-0 justify-end">
         <Status item={item} />
       </span>
@@ -135,19 +199,56 @@ function Row({ item }: { item: AgentCliUpdateToastItem }): React.JSX.Element {
   )
 }
 
-function Rows({ items }: { items: readonly AgentCliUpdateToastItem[] }): React.JSX.Element {
+function Rows({
+  items,
+  duplicates
+}: {
+  items: readonly AgentCliUpdateToastItem[]
+  duplicates: ReadonlyMap<string, number>
+}): React.JSX.Element {
   return (
     <>
-      {items.map((item, index) => (
-        <Fragment key={item.key}>
-          {item.hostLabel && item.hostLabel !== items[index - 1]?.hostLabel ? (
-            <Heading>{item.hostLabel}</Heading>
-          ) : null}
-          <Row item={item} />
-        </Fragment>
-      ))}
+      {items.map((item, index) => {
+        const previous = items[index - 1]
+        const heading =
+          item.hostLabel &&
+          (!previous ||
+            (item.hostKey ?? item.hostLabel) !== (previous.hostKey ?? previous.hostLabel))
+        const suffix = item.hostKey && duplicates.get(item.hostKey)
+        return (
+          <Fragment key={item.key}>
+            {heading ? (
+              <Heading>
+                <span className="flex min-w-0 gap-1" title={item.hostLabel ?? undefined}>
+                  <span className="min-w-0 truncate">{item.hostLabel}</span>
+                  {suffix ? <span className="shrink-0">· {suffix}</span> : null}
+                </span>
+              </Heading>
+            ) : null}
+            <Row item={item} />
+          </Fragment>
+        )
+      })}
     </>
   )
+}
+
+function duplicateHostLabels(items: readonly AgentCliUpdateToastItem[]): Map<string, number> {
+  const names = new Map<string, Set<string>>()
+  for (const { hostKey, hostLabel } of items) {
+    if (hostKey && hostLabel) {
+      const matches = names.get(hostLabel) ?? new Set<string>()
+      matches.add(hostKey)
+      names.set(hostLabel, matches)
+    }
+  }
+  const duplicates = new Map<string, number>()
+  for (const matches of names.values()) {
+    if (matches.size > 1) {
+      ;[...matches].sort().forEach((key, index) => duplicates.set(key, index + 1))
+    }
+  }
+  return duplicates
 }
 
 /** Updatable CLIs first, then the ones the user updates by hand; scrolls inside the toast. */
@@ -160,13 +261,25 @@ function ListBody({
   const items = buildItems()
   const auto = items.filter((item) => !item.manualCommand)
   const manual = items.filter((item) => item.manualCommand)
+  const duplicates = duplicateHostLabels(items)
   const [fade, setFade] = useState<string | undefined>(undefined)
   const viewport = useRef<HTMLDivElement>(null)
+  const content = useRef<HTMLDivElement>(null)
   const refade = (): void =>
     setFade(viewport.current ? workerDockScrollFade(viewport.current) : undefined)
   useLayoutEffect(() => {
-    setFade(viewport.current ? workerDockScrollFade(viewport.current) : undefined)
-  }, [items.length])
+    const element = viewport.current
+    const inner = content.current
+    if (!element || !inner) {
+      return
+    }
+    const update = (): void => setFade(workerDockScrollFade(element))
+    update()
+    const observer = new ResizeObserver(update)
+    observer.observe(element)
+    observer.observe(inner)
+    return () => observer.disconnect()
+  }, [])
   return (
     <>
       <div className="mx-2 mt-2 border-t border-border" />
@@ -177,13 +290,15 @@ function ListBody({
         style={{ maskImage: fade }}
         onScroll={refade}
       >
-        <Rows items={auto} />
-        {manual.length > 0 ? (
-          <>
-            <Heading>{t('agentCliUpdate.manualSection', 'Manual')}</Heading>
-            <Rows items={manual} />
-          </>
-        ) : null}
+        <div ref={content}>
+          <Rows items={auto} duplicates={duplicates} />
+          {manual.length > 0 ? (
+            <>
+              <Heading>{t('agentCliUpdate.manualSection', 'Manual')}</Heading>
+              <Rows items={manual} duplicates={duplicates} />
+            </>
+          ) : null}
+        </div>
       </div>
     </>
   )
@@ -201,7 +316,7 @@ export function AgentCliUpdateToastList({
     <Collapsible open={open}>
       {/* Inert while closing so focus can't land in rows on their way out. */}
       <CollapsibleContent animation="height" inert={!open}>
-        <ListBody items={items} />
+        {open ? <ListBody items={items} /> : null}
       </CollapsibleContent>
     </Collapsible>
   )

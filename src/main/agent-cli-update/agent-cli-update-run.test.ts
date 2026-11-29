@@ -43,23 +43,26 @@ beforeEach(() => {
   readAgentCliVersion.mockImplementation(async ({ program }: { program: string }) => ({
     version: onDisk.get(program) ?? null
   }))
-  runProcess.mockImplementation(async () => {
-    update()
-    return { code: 0, stdout: '', stderr: '', timedOut: false }
-  })
+  runProcess.mockImplementation(
+    async ({ onChildTerminated }: { onChildTerminated: () => void }) => {
+      update()
+      onChildTerminated()
+      return { code: 0, stdout: '', stderr: '', timedOut: false }
+    }
+  )
   latestAgentCliRelease.mockResolvedValue('2.0.0')
 })
 
 describe('runAgentCliUpdate', () => {
-  it('reads the CLI a new chat finds once the update moved it', async () => {
-    onDisk = new Map([['/old/bin/claude', '1.0.0']])
-    found = '/old/bin/claude'
+  it('reads the replacement in the same Homebrew installation', async () => {
+    found = '/homebrew/Cellar/opencode/1.0.0/bin/opencode'
+    onDisk = new Map([[found, '1.0.0']])
     update = () => {
-      onDisk.set('/new/bin/claude', '2.0.0')
-      found = '/new/bin/claude'
+      found = '/homebrew/Cellar/opencode/2.0.0/bin/opencode'
+      onDisk.set(found, '2.0.0')
     }
 
-    expect(await runAgentCliUpdate('claude', {})).toEqual({ ok: true })
+    expect(await runAgentCliUpdate('opencode', {})).toEqual({ ok: true, verifiedVersion: '2.0.0' })
   })
 
   it('answers checks asked before and during an update with the updated version', async () => {
@@ -84,7 +87,7 @@ describe('runAgentCliUpdate', () => {
     const during = checkAgentCliUpdates({}, ['claude'])
     answerLookup()
 
-    expect(await run).toEqual({ ok: true })
+    expect(await run).toEqual({ ok: true, verifiedVersion: '2.0.0' })
     expect(await before).toEqual([])
     expect(await during).toEqual([])
   })
@@ -93,10 +96,42 @@ describe('runAgentCliUpdate', () => {
     onDisk = new Map([['/b/bin/opencode', '1.0.0']])
     found = '/b/bin/opencode'
     expect(await checkAgentCliUpdates({}, ['opencode'])).toMatchObject([{ agent: 'opencode' }])
-    // The desktop app updated the CLI its wrapper runs; `opencode upgrade` can't detect that install.
-    onDisk.set('/b/bin/opencode', '2.0.0')
-    runProcess.mockResolvedValue({ code: 1, stdout: '', stderr: 'unsupported', timedOut: false })
+    runProcess.mockImplementationOnce(
+      async ({ onChildTerminated }: { onChildTerminated: () => void }) => {
+        onDisk.set('/b/bin/opencode', '2.0.0')
+        onChildTerminated()
+        return { code: 1, stdout: '', stderr: 'unsupported', timedOut: false }
+      }
+    )
+    expect(await runAgentCliUpdate('opencode', {})).toEqual({ ok: true, verifiedVersion: '2.0.0' })
+  })
 
-    expect(await runAgentCliUpdate('opencode', {})).toEqual({ ok: true })
+  it('does not accept an updater that exits cleanly but leaves its replacement unreadable', async () => {
+    found = '/unreadable/bin/claude'
+    onDisk = new Map([[found, '1.0.0']])
+    update = () => onDisk.delete(found)
+
+    expect(await runAgentCliUpdate('claude', {})).toMatchObject({
+      ok: false,
+      output: 'Could not verify the installed CLI version. Expected 2.0.0 or newer.'
+    })
+  })
+
+  it('serializes alias updates and verifies the second request without another install', async () => {
+    found = '/alias/bin/opencode'
+    onDisk = new Map([[found, '1.0.0']])
+    let mutations = 0
+    update = () => {
+      mutations++
+      onDisk.set(found, '2.0.0')
+    }
+
+    expect(
+      await Promise.all([runAgentCliUpdate('opencode', {}), runAgentCliUpdate('opencode2', {})])
+    ).toEqual([
+      { ok: true, verifiedVersion: '2.0.0' },
+      { ok: true, verifiedVersion: '2.0.0' }
+    ])
+    expect(mutations).toBe(1)
   })
 })

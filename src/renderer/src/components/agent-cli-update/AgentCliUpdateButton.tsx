@@ -32,7 +32,7 @@ export function AgentCliUpdateButton({
     () => (hostKey === null ? null : agentCliUpdateHostTarget(hostKey)),
     [hostKey]
   )
-  const { update, run, start, openFailure } = useAgentCliUpdate(target, agent)
+  const { update, run, start, openFailure, canStart } = useAgentCliUpdate(target, agent)
   const checkAgentCliUpdates = useAppStore((s) => s.checkAgentCliUpdates)
   // Opening Settings on a host counts as using it; the host answers from its cache.
   useEffect(() => {
@@ -47,7 +47,13 @@ export function AgentCliUpdateButton({
     return (
       <span className="flex items-center gap-1.5">
         <AgentCliUpdateFailedChip onOpen={() => openFailure()} />
-        <Button type="button" variant="outline" size="xs" onClick={() => void start()}>
+        <Button
+          type="button"
+          variant="outline"
+          size="xs"
+          disabled={!canStart}
+          onClick={() => void start()}
+        >
           {t('agentCliUpdate.tryAgain', 'Try again')}
         </Button>
       </span>
@@ -61,7 +67,7 @@ export function AgentCliUpdateButton({
           type="button"
           variant="outline"
           size="xs"
-          disabled={running}
+          disabled={!canStart}
           onClick={() => void start()}
         >
           {running ? <Loader2 className="animate-spin" /> : null}

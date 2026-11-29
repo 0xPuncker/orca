@@ -25,7 +25,7 @@ function FailedDialog({ request }: { request: AgentCliUpdateFailureRequest }): R
   const t = useTranslate()
   const closeModal = useAppStore((s) => s.closeModal)
   const target = useMemo(() => agentCliUpdateHostTarget(request.hostKey), [request.hostKey])
-  const { update, run } = useAgentCliUpdate(target, request.agent)
+  const { update, run, canStart } = useAgentCliUpdate(target, request.agent)
   const host = useStructuredAgentSessionHostPlace(target)
   const failed = run?.phase === 'failed' ? run : null
   // Another window's retry or a later check can clear the failure this dialog explains.
@@ -43,7 +43,17 @@ function FailedDialog({ request }: { request: AgentCliUpdateFailureRequest }): R
       onOpenChange={(open) => !open && closeModal()}
       title={t('agentCliUpdate.failedTitle', "Couldn't update {{product}}", { product })}
       description={
-        failed?.command && update ? (
+        failed?.blocked ? (
+          target.kind === 'local' ? (
+            t('agentCliUpdate.blockedLocal', 'Restart this computer, then Check.')
+          ) : (
+            t(
+              'agentCliUpdate.blockedRemote',
+              'Update may still be running. Restart {{host}}, then Check.',
+              { host }
+            )
+          )
+        ) : failed?.command && update ? (
           <Trans
             i18n={i18n}
             defaults={t(
@@ -74,17 +84,21 @@ function FailedDialog({ request }: { request: AgentCliUpdateFailureRequest }): R
       }
       error={failed?.output || t('agentCliUpdate.noOutput', 'The command printed nothing.')}
       detailsFinishedAt={failed?.finishedAt ?? null}
+      collapseDetails={failed?.blocked === true}
+      announcementPaused={failed?.blocked === true}
       action={
-        <Button
-          type="button"
-          size="sm"
-          onClick={() => {
-            closeModal()
-            void request.tryAgain()
-          }}
-        >
-          {t('agentCliUpdate.tryAgain', 'Try again')}
-        </Button>
+        canStart ? (
+          <Button
+            type="button"
+            size="sm"
+            onClick={() => {
+              closeModal()
+              void request.tryAgain()
+            }}
+          >
+            {t('agentCliUpdate.tryAgain', 'Try again')}
+          </Button>
+        ) : null
       }
     />
   )

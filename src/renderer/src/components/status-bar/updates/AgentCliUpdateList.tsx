@@ -7,7 +7,10 @@ import { useTranslate, type Translate } from '@/i18n/use-translate'
 import { agentCliProductName } from '@/components/agent-cli-update/agent-cli-product-name'
 import { AgentCliUpdateFailedChip } from '@/components/agent-cli-update/AgentCliUpdateFailedChip'
 import { openAgentCliUpdateFailure } from '@/components/agent-cli-update/agent-cli-update-failure-modal'
-import { agentCliUpdateHostTarget } from '@/store/slices/runtime-host-updates/agent-cli-updates'
+import {
+  agentCliUpdateHostOnline,
+  agentCliUpdateHostTarget
+} from '@/store/slices/runtime-host-updates/agent-cli-updates'
 import {
   agentCliUpdateHostRows,
   agentCliUpdateStartable,
@@ -30,7 +33,17 @@ export type AgentCliUpdateGroup = {
 }
 
 export function runAgentCliUpdateRow(row: AgentCliUpdateRow): void {
-  void useAppStore.getState().runAgentCliUpdate(agentCliUpdateHostTarget(row.hostKey), row.agent)
+  const state = useAppStore.getState()
+  const host = state.agentCliUpdates.get(row.hostKey)
+  const update = host?.updates.find(({ agent }) => agent === row.agent) ?? null
+  const current = { agent: row.agent, update, run: host?.runs[row.agent] ?? null }
+  if (
+    update === row.update &&
+    agentCliUpdateHostOnline(state, row.hostKey) &&
+    agentCliUpdateStartable(current)
+  ) {
+    void state.runAgentCliUpdate(agentCliUpdateHostTarget(row.hostKey), row.agent)
+  }
 }
 
 /** For a CLI Orca can't update itself: the user runs its command in a terminal. Resolves whether it copied. */
@@ -63,7 +76,11 @@ function AgentCliUpdateListRow({
 }): React.JSX.Element {
   const t = useTranslate()
   const { update, run } = row
-  const manual = update && !update.runnable ? update.command : null
+  const online = useAppStore((s) => agentCliUpdateHostOnline(s, row.hostKey))
+  const manual =
+    online && update && !update.runnable && !(run?.phase === 'failed' && run.blocked)
+      ? update.command
+      : null
   return (
     <div>
       <div className="flex h-9 items-center gap-2 rounded-md pr-1 pl-2">
@@ -92,9 +109,24 @@ function AgentCliUpdateListRow({
                   })
                 }
               />
-              <Button type="button" variant="outline" size="xs" onClick={() => onUpdate(row)}>
-                {t('agentCliUpdate.tryAgain', 'Try again')}
-              </Button>
+              {online && agentCliUpdateStartable(row) ? (
+                <Button type="button" variant="outline" size="xs" onClick={() => onUpdate(row)}>
+                  {t('agentCliUpdate.tryAgain', 'Try again')}
+                </Button>
+              ) : run.unknown || run.blocked ? (
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="xs"
+                  onClick={() =>
+                    void useAppStore
+                      .getState()
+                      .checkAgentCliUpdatesOnOpen(agentCliUpdateHostTarget(row.hostKey), true)
+                  }
+                >
+                  {t('agentCliUpdate.check', 'Check')}
+                </Button>
+              ) : null}
             </>
           ) : (
             <>
@@ -116,11 +148,11 @@ function AgentCliUpdateListRow({
                   <Copy />
                   {t('agentCliUpdate.copyCommand', 'Copy')}
                 </Button>
-              ) : (
+              ) : update?.runnable ? (
                 <Button type="button" variant="outline" size="xs" onClick={() => onUpdate(row)}>
                   {t('agentCliUpdate.update', 'Update')}
                 </Button>
-              )}
+              ) : null}
             </>
           )}
         </span>
