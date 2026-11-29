@@ -11,6 +11,7 @@ import { createRootDispatch } from '../../orchestration/db/root-dispatch-test-fi
 import { stopReportId } from '../../orchestration/workers/turn-stops/worker-turn-stop-report'
 import { parseRelayedMessage } from '../../orchestration/legacy-remote-home/federation-sync-message'
 import type { TerminalModelWait } from '../../../agent-hooks/server/server-model-wait'
+import { readWorkerModelWaitStall } from '../../orchestration/workers/turn-stops/worker-model-wait-stalls'
 import { RuntimeTerminalWorkerModelWait } from './terminal-worker-model-wait'
 
 const HANDLE = 'term_worker'
@@ -262,7 +263,11 @@ describe('a terminal Codex worker waiting on its model', () => {
     return path
   }
   const at = (ago: number) => new Date(Date.now() - ago).toISOString()
-  const item = (ago: number, payload: object) => ({ timestamp: at(ago), type: 'response_item', payload })
+  const item = (ago: number, payload: { type: string; call_id?: string }) => ({
+    timestamp: at(ago),
+    type: 'response_item',
+    payload
+  })
 
   /** Hooks quiet since the tool's PostToolUse; a restarted app's stretch starts later, at its hydration. */
   function codexStretch(transcriptPath: string, since: number): TerminalModelWait {
@@ -290,7 +295,9 @@ describe('a terminal Codex worker waiting on its model', () => {
       item(12 * MINUTE, { type: 'custom_tool_call_output', call_id: 'call_a' })
     ])
     const watcher = observer(db, [])
-    expect(await watcher.observeWorkerModelWait(PANE, codexStretch(path, Date.now() - 12 * MINUTE))).toBe(true)
+    expect(
+      await watcher.observeWorkerModelWait(PANE, codexStretch(path, Date.now() - 12 * MINUTE))
+    ).toBe(true)
     const mail = db.getUnreadRunMailbox(runId, 100, ['escalation'])
     expect(mail).toHaveLength(1)
     expect(JSON.parse(mail[0].payload ?? '{}')).toMatchObject({ dispatchId, modelWait: 'stalled' })
@@ -315,4 +322,21 @@ describe('a terminal Codex worker waiting on its model', () => {
     await watcher.observeWorkerModelWait(PANE, codexStretch(fresh, Date.now() - 10 * MINUTE))
     expect(db.getUnreadRunMailbox(runId, 100, ['escalation'])).toEqual([])
   })
+})
+
+it('shows a terminal Claude stall in worker status until its reply area changes', async () => {
+  db = new OrchestrationDb(':memory:')
+  const { dispatchId } = localRoute(db)
+  const screen = ['⏺ Reading the config', '✻ Zigzagging… (12m 0s)', '❯', FOOTER]
+  const watcher = observer(db, screen)
+  await observeStalledStretch(watcher, stalledStretch())
+  expect(readWorkerModelWaitStall(dispatchId)).toBeDefined()
+
+  // The spinner's clock moving is not output.
+  screen[1] = '✻ Zigzagging… (12m 30s)'
+  expect(readWorkerModelWaitStall(dispatchId)).toBeDefined()
+
+  // A reply streaming again sends no hook; the screen alone ends the stall.
+  screen.splice(1, 0, '⏺ The config sets the port to 8080')
+  expect(readWorkerModelWaitStall(dispatchId)).toBeUndefined()
 })

@@ -96,6 +96,8 @@ type WorkerListRow = {
   state: string
   outcome?: string
   liveness?: string
+  /** Set only for a working worker whose model has gone silent. */
+  stalled?: string
   agent?: string
   terminal?: string
   terminalState?: string
@@ -130,6 +132,7 @@ export const WORKER_LIST_VIEW: OrchestrationAgentView<ScopedWorkerList, WorkerLi
             ? projection.outcome
             : undefined,
         liveness: projection?.liveness.verdict,
+        stalled: modelWaitText(projection),
         agent: projection?.provider
           ? `${projection.provider.id}${projection.provider.model ? `/${projection.provider.model}` : ''}`
           : undefined,
@@ -213,12 +216,21 @@ function knownActivity(projection: WorkerProjection | null | undefined): string 
   if (projection?.liveness.verdict !== 'live' || projection.stage.activity === 'unknown') {
     return undefined
   }
-  const modelWait = projection.stage.modelWait
-  if (modelWait) {
-    const after = modelWait.toolReturnedAt === undefined ? '' : ' after its last tool call returned'
-    return `working, but no model output${sinceIso(modelWait.since)}${after} (likely stuck waiting on the model provider)`
+  const stalled = modelWaitText(projection)
+  if (stalled) {
+    return `working, but ${stalled}`
   }
   return projection.stage.activity === 'done' ? 'idle' : projection.stage.activity
+}
+
+/** A live working worker whose model has sent nothing past the model-wait limit. */
+function modelWaitText(projection: WorkerProjection | null | undefined): string | undefined {
+  const wait = projection?.liveness.verdict === 'live' ? projection.stage.modelWait : undefined
+  if (!wait) {
+    return undefined
+  }
+  const after = wait.toolReturnedAt === undefined ? '' : ' after its last tool call returned'
+  return `no model output${sinceIso(wait.since)}${after} (likely stuck waiting on the model provider)`
 }
 
 function lastActivity(projection: WorkerProjection | null | undefined): string | undefined {

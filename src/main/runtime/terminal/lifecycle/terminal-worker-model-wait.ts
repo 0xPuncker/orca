@@ -60,7 +60,12 @@ export abstract class RuntimeTerminalWorkerModelWait extends RuntimePtyExitWorke
     const toolReturnedAt = await toolReturnWithoutRequest(wait, after)
     // A hook during the read restarted the stopwatch: this stretch is over.
     if (wait.stillWaiting()) {
-      this.reportTerminalModelWait(handle, paneKey, wait, toolReturnedAt)
+      // A resumed reply fires no hook: the stall holds only while the reply area stays unchanged.
+      const silentScreen = claudeReplyScreen(after)
+      this.reportTerminalModelWait(handle, paneKey, wait, toolReturnedAt, () => {
+        const now = this.readLiveTerminalScreenLines(ptyId)
+        return wait.stillWaiting() && now !== null && claudeReplyScreen(now) === silentScreen
+      })
     }
     return true
   }
@@ -69,7 +74,8 @@ export abstract class RuntimeTerminalWorkerModelWait extends RuntimePtyExitWorke
     handle: string,
     paneKey: string,
     wait: TerminalModelWait,
-    toolReturnedAt: number | null
+    toolReturnedAt: number | null,
+    stillWaiting: () => boolean = wait.stillWaiting
   ): void {
     // Re-read: the Dispatch may have settled while the screen and transcript were read.
     const db = this._orchestrationDb
@@ -89,7 +95,7 @@ export abstract class RuntimeTerminalWorkerModelWait extends RuntimePtyExitWorke
           toolReturnedAt !== null ? `tool:${toolReturnedAt}` : `${wait.turnKey}:${wait.since}`,
         waitedMs: Date.now() - (toolReturnedAt ?? wait.since),
         ...(toolReturnedAt !== null ? { toolReturnedAt } : {}),
-        stillWaiting: wait.stillWaiting
+        stillWaiting
       },
       this.workerTurnStopReportDeps
     )
