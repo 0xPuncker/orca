@@ -20,6 +20,7 @@ import {
 type ProtectionOwner = {
   generation: string | null
   dirty: boolean | null
+  beforeUnload: boolean | null
   navigating: boolean
   currentEdited: boolean
   currentPost: boolean
@@ -65,7 +66,7 @@ export function readBrowserGuestDiscardProtection(
   if (owner.currentPost) {
     return result('protected', 'post')
   }
-  if (owner.pictureInPicture === null || owner.pdf === null) {
+  if (owner.beforeUnload === null || owner.pictureInPicture === null || owner.pdf === null) {
     return result('unknown', 'observer')
   }
   if (owner.pictureInPicture) {
@@ -116,6 +117,7 @@ export function installBrowserGuestDiscardProtection(
     changed,
     generation: null,
     dirty: null,
+    beforeUnload: null,
     unavailable: false,
     navigating: false,
     currentEdited: false,
@@ -142,6 +144,7 @@ export function installBrowserGuestDiscardProtection(
   const invalidate = (): void => {
     owner.generation = null
     owner.dirty = null
+    owner.beforeUnload = null
     owner.pictureInPicture = null
     owner.pdf = null
     publish(true)
@@ -152,6 +155,7 @@ export function installBrowserGuestDiscardProtection(
     }
     owner.generation = randomUUID()
     owner.dirty = null
+    owner.beforeUnload = null
     owner.pictureInPicture = null
     owner.pdf = null
     publish(true)
@@ -190,7 +194,11 @@ export function installBrowserGuestDiscardProtection(
     if (payload.dirty) {
       owner.currentEdited = true
     }
-    owner.dirty = owner.currentEdited || payload.dirty
+    owner.beforeUnload =
+      'beforeUnload' in payload && typeof payload.beforeUnload === 'boolean'
+        ? payload.beforeUnload
+        : null
+    owner.dirty = owner.currentEdited || payload.dirty || owner.beforeUnload === true
     // An observer that omits a field cannot prove its document safe.
     owner.pictureInPicture =
       'pictureInPicture' in payload && typeof payload.pictureInPicture === 'boolean'

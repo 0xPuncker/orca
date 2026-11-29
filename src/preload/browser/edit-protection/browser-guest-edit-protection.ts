@@ -4,11 +4,15 @@ import {
 } from '../../../shared/browser/guest-lifecycle/browser-guest-discard-protection'
 
 /** Private preload state: page code cannot report itself clean or read the challenge. */
-export function installBrowserGuestEditProtection(port: {
-  send: (channel: string, payload: unknown) => void
-  on: (channel: string, listener: (payload: unknown) => void) => void
-}): void {
+export function installBrowserGuestEditProtection(
+  port: {
+    send: (channel: string, payload: unknown) => void
+    on: (channel: string, listener: (payload: unknown) => void) => void
+  },
+  observeBeforeUnload?: (listener: (protectedPage: boolean) => void) => void
+): void {
   let dirty = false
+  let beforeUnload = false
   let generation: string | null = null
   let lastReported: string | undefined
   const report = (snapshot = false): void => {
@@ -18,10 +22,11 @@ export function installBrowserGuestEditProtection(port: {
     const payload = {
       generation,
       dirty,
+      beforeUnload,
       pictureInPicture: isPictureInPicture(),
       contentType: document.contentType
     }
-    const key = `${dirty} ${payload.pictureInPicture} ${payload.contentType}`
+    const key = `${dirty} ${beforeUnload} ${payload.pictureInPicture} ${payload.contentType}`
     if (snapshot || key !== lastReported) {
       lastReported = key
       port.send(BROWSER_GUEST_PROTECTION_REPORT, payload)
@@ -34,6 +39,10 @@ export function installBrowserGuestEditProtection(port: {
   // Capture before page handlers; reset, submit and SPA steps do not retire the document's edits.
   window.addEventListener('input', edited, true)
   window.addEventListener('change', edited, true)
+  observeBeforeUnload?.((protectedPage) => {
+    beforeUnload = protectedPage
+    report()
+  })
   // Video picture-in-picture events bubble from the element; a document picture-in-picture
   // window reports its own close.
   const pictureInPictureChanged = (): void => report()

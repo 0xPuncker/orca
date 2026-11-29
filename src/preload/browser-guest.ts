@@ -8,6 +8,7 @@ import {
 } from './browser/window-controls/browser-window-close-installation'
 import { installNativeChatVisualGuestTheme } from './native-chat/native-chat-visual-guest-theme'
 import { installBrowserGuestEditProtection } from './browser/edit-protection/browser-guest-edit-protection'
+import { installBrowserGuestBeforeUnloadProtection } from './browser/edit-protection/browser-guest-beforeunload-protection'
 import { installBrowserGuestDarkScrollbar } from './browser/scrollbars/browser-guest-dark-scrollbar'
 import { isHeaderRewriteSiteHost } from '../shared/browser/identity/browser-site-hosts'
 import { BROWSER_GUEST_SUBFRAME_UNLOADED_CHANNEL } from '../shared/browser/identity/browser-subframe-unload'
@@ -47,11 +48,18 @@ if (process.isMainFrame) {
       ipcRenderer.on(BROWSER_GUEST_NATIVE_THEME_UPDATED, listener)
     )
   }
-  installBrowserGuestEditProtection({
-    send: (channel, payload) => ipcRenderer.send(channel, payload),
-    on: (channel, listener) =>
-      ipcRenderer.on(channel, (_event, payload: unknown) => listener(payload))
-  })
+  installBrowserGuestEditProtection(
+    {
+      send: (channel, payload) => ipcRenderer.send(channel, payload),
+      on: (channel, listener) =>
+        ipcRenderer.on(channel, (_event, payload: unknown) => listener(payload))
+    },
+    (listener) =>
+      contextBridge.executeInMainWorld({
+        func: installBrowserGuestBeforeUnloadProtection,
+        args: [listener]
+      })
+  )
   contextBridge.executeInMainWorld({
     func: installBrowserWindowCloseGuard,
     args: [() => ipcRenderer.sendToHost(PRELOAD_BROWSER_GUEST_WINDOW_CLOSE_CHANNEL)]

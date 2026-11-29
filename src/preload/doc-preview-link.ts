@@ -4,18 +4,20 @@ import {
   installDocPreviewLinkInterception,
   PRELOAD_DOC_PREVIEW_LINK_CLICK_CHANNEL
 } from './document-preview/doc-preview-link-interception'
-import type { IpcRenderer, WebFrame } from 'electron'
+import type { ContextBridge, IpcRenderer, WebFrame } from 'electron'
 import { installNativeChatVisualGuestTheme } from './native-chat/native-chat-visual-guest-theme'
 import { installBrowserGuestEditProtection } from './browser/edit-protection/browser-guest-edit-protection'
+import { installBrowserGuestBeforeUnloadProtection } from './browser/edit-protection/browser-guest-beforeunload-protection'
 import { installBrowserGuestPageVisibilityReport } from './browser/visibility/browser-guest-page-visibility-report'
 import { BROWSER_GUEST_PAGE_VISIBILITY_CHANNEL } from '../shared/browser/guest-lifecycle/browser-guest-page-visibility'
 
 // Raw require keeps the sandboxed preload standalone in the CJS build.
 const electron: {
+  contextBridge: ContextBridge
   ipcRenderer: Pick<IpcRenderer, 'send' | 'sendSync' | 'on'>
   webFrame: WebFrame
 } = require('electron')
-const { ipcRenderer, webFrame } = electron
+const { contextBridge, ipcRenderer, webFrame } = electron
 if (process.isMainFrame) {
   const retireNativePolicy = installBrowserGuestNativeToolKeys({
     send: (channel, payload) => ipcRenderer.send(channel, payload),
@@ -30,11 +32,18 @@ if (process.isMainFrame) {
     webFrame,
     retireNativePolicy
   )
-  installBrowserGuestEditProtection({
-    send: (channel, payload) => ipcRenderer.send(channel, payload),
-    on: (channel, listener) =>
-      ipcRenderer.on(channel, (_event, payload: unknown) => listener(payload))
-  })
+  installBrowserGuestEditProtection(
+    {
+      send: (channel, payload) => ipcRenderer.send(channel, payload),
+      on: (channel, listener) =>
+        ipcRenderer.on(channel, (_event, payload: unknown) => listener(payload))
+    },
+    (listener) =>
+      contextBridge.executeInMainWorld({
+        func: installBrowserGuestBeforeUnloadProtection,
+        args: [listener]
+      })
+  )
 }
 installNativeChatVisualGuestTheme(ipcRenderer, webFrame)
 // A preview in a background tab is a webview too; see browser-guest.ts.
