@@ -12,6 +12,7 @@ import '../../db/dispatch-row-writer'
 import '../../db/attempt-outcome-projection'
 import { createRootDispatch } from '../../db/root-dispatch-test-fixture'
 import { ChatWorkerModelWait, type ChatModelWaitJournal } from './chat-worker-model-wait'
+import { readWorkerModelWaitStall } from './worker-model-wait-stalls'
 
 const SESSION = testOrcaSessionId('3e9a6c21-4b7d-4f58-8a02-6d1c9e4b7f13')
 const MINUTE = 60_000
@@ -152,5 +153,30 @@ it('does not tell the same stall again after an app restart', async () => {
   await vi.advanceTimersByTimeAsync(12 * MINUTE)
   expect(worker.mail()).toHaveLength(2)
   after.dispose()
+  worker.db.close()
+})
+
+it('shows the stall in worker status only while the silence lasts', async () => {
+  const worker = chatWorker()
+  const dispatchId = openDispatch(worker.db, worker.run.id)
+  const watch = worker.watch()
+  watch.observe(SESSION, 'working')
+  await worker.write('tool-1', toolCall('completed'))
+  const toolReturnedAt = Date.now()
+  await vi.advanceTimersByTimeAsync(9 * MINUTE)
+  expect(readWorkerModelWaitStall(dispatchId)).toBeUndefined()
+  await vi.advanceTimersByTimeAsync(2 * MINUTE)
+  expect(readWorkerModelWaitStall(dispatchId)).toEqual({ since: toolReturnedAt, toolReturnedAt })
+
+  // Output resuming ends the stall at once, before any timer runs.
+  await worker.write('reply', { kind: 'message', role: 'assistant', blocks: [] })
+  expect(readWorkerModelWaitStall(dispatchId)).toBeUndefined()
+
+  // A new silence is a new stall; the turn ending clears it.
+  await vi.advanceTimersByTimeAsync(11 * MINUTE)
+  expect(readWorkerModelWaitStall(dispatchId)).toBeDefined()
+  watch.observe(SESSION, 'idle')
+  expect(readWorkerModelWaitStall(dispatchId)).toBeUndefined()
+  watch.dispose()
   worker.db.close()
 })

@@ -282,14 +282,18 @@ export class ChatWorkerModelWait {
       this.arm(sessionId, watch, WORKER_MODEL_WAIT_MS - waited)
       return
     }
-    const { tool } = watch
+    const { tool, activityAt } = watch
     this.report(sessionId, {
       kind: 'waiting',
       // A journal id outlives the app: after a restart the same stall is the same mail.
       stretchKey: tool ? `tool:${tool.itemId}` : `${watch.turnKey}:${watch.activityAt}`,
       waitedMs: waited,
       ...(tool ? { toolReturnedAt: tool.at } : {}),
-      ...(watch.lastRetry ? { lastSeen: watch.lastRetry } : {})
+      ...(watch.lastRetry ? { lastSeen: watch.lastRetry } : {}),
+      stillWaiting: () =>
+        this.watches.get(sessionId) === watch &&
+        watch.activityAt === activityAt &&
+        watch.paused.size === 0
     })
     this.arm(sessionId, watch, WORKER_MODEL_WAIT_MS)
   }
