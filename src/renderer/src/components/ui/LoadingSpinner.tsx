@@ -24,7 +24,11 @@ export function SpinnerFrame({
       onAnimationStart={native ? undefined : handleSpinnerAnimationStart}
       aria-hidden="true"
       data-native-loader={native ? 'arc' : undefined}
-      className={cn(native ? 'native-loader-spin' : 'loading-spinner', 'inline-flex shrink-0', className)}
+      className={cn(
+        native ? 'native-loader-spin' : 'loading-spinner',
+        'inline-flex shrink-0',
+        className
+      )}
     >
       {children}
     </span>
