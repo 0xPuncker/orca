@@ -18,6 +18,7 @@ import {
 import { agentMessageSender, type SenderSnapshotResolver } from '../senders/agent-message-sender'
 import { answersConversationAsk } from '../senders/conversation-ask-answer'
 import { readMessageSenderDispatch } from '../../db/messages/message-sender-dispatch'
+import { startOutcomeReportId } from '../../workers/turn-stops/start-outcome-report'
 import type { WorkerIdentity } from '../../workers/identity/worker-identity'
 import type { OrchestrationCliCommand } from '../../workers/launch/orchestration-cli-command'
 import type { ReportFollowUpAction } from '../../../../../shared/orchestration/mailbox/orchestration-report-follow-up'
@@ -68,6 +69,8 @@ export function structuredMailSource(input: {
     const saved = readAnswerSenderSnapshot(group[0]!.message.answer_sender_snapshot)
     const accepted = saved?.party.address === address ? saved : undefined
     const reported = group.find(({ report }) => report.kind === 'valid')?.report
+    // Orca's record of the sending Dispatch proves lineage whatever that Dispatch's state at delivery.
+    const recordedDispatchId = group[0]!.recorded?.dispatchId
     const guardedAnswer = accepted
       ? undefined
       : historicalAnswerSender(group[0]!.message, input.db, input.senderSnapshot)
@@ -78,16 +81,23 @@ export function structuredMailSource(input: {
         address,
         input.db,
         input.senderSnapshot,
-        group[0]!.recorded?.dispatchId ??
-          (reported?.kind === 'valid' ? reported.dispatchId : undefined),
+        recordedDispatchId ?? (reported?.kind === 'valid' ? reported.dispatchId : undefined),
         // The oldest message decides, so mail sent before a rebind never takes the new coordinator.
         group.map(({ message }) => message.created_at).toSorted()[0],
         group[0]!.recorded
       )
     const relations = new Map<string, Lineage | undefined>()
-    const values = group.map(({ message, report }) => {
+    const values = group.map(({ message, report, recorded }) => {
+      const startOutcome = orcaStartOutcome(message, recorded)
       // Sender and DB are fixed by this group/invocation; every varying evidence field is keyed.
-      const key = JSON.stringify([input.mailboxHandle, input.dispatchId, message.run_id, report])
+      const key = JSON.stringify([
+        input.mailboxHandle,
+        input.dispatchId,
+        message.run_id,
+        message.type,
+        report,
+        startOutcome ?? null
+      ])
       if (!relations.has(key)) {
         relations.set(
           key,
@@ -98,8 +108,11 @@ export function structuredMailSource(input: {
                 sender: sender.party,
                 recipient: input.mailboxHandle,
                 runId: message.run_id,
-                reportedDispatchId: report.kind === 'valid' ? report.dispatchId : undefined,
-                recipientDispatchId: input.dispatchId
+                reportedDispatchId:
+                  recordedDispatchId ?? (report.kind === 'valid' ? report.dispatchId : undefined),
+                recipientDispatchId: input.dispatchId,
+                messageType: message.type,
+                ...(startOutcome ? { startOutcomeDispatchId: startOutcome } : {})
               })
         )
       }
@@ -155,17 +168,18 @@ export function structuredMailMessage(input: {
   conversationPlace?: (from: AgentMessageSource) => ChatMailPlace | null
 }): { body: AgentJournalMessageItem; whole: boolean } {
   const from = structuredMailSource({ ...input, batch: [input.message] })
-  const formatted = formatMessageBannerWithContent(input.message, {
+  const formatting = {
     cliCommand: input.cliCommand,
-    followUp: input.followUp
-  })
+    followUp: input.followUp,
+    peerMail: input.db
+  }
+  const formatted = formatMessageBannerWithContent(input.message, formatting)
   const whole = [{ type: 'text' as const, text: formatted.text }]
   // Whole or not is decided without the item line or note, as custody decides it; ones that won't fit are left off.
   if (!structuredAgentSessionBlocksTooLarge(whole)) {
     const guided = input.reportItem
       ? formatMessageBannerWithContent(input.message, {
-          cliCommand: input.cliCommand,
-          followUp: input.followUp,
+          ...formatting,
           reportItem: input.reportItem
         }).text
       : formatted.text
@@ -226,6 +240,19 @@ function withConversationNote(
       ? `[Orca: your final message and \`${cliCommand} bot reply\` (with any files) go to ${bound.place}.]`
       : `[Orca: this mail did not come from ${bound.place}, so your final message stays in Orca.]`
   return [{ type: 'text', text: note ? `${text}\n\n${note}` : text }]
+}
+
+/** The Dispatch whose start outcome this is when Orca itself wrote it: only the runtime mints that
+ *  id, and the Dispatch is the one recorded when the mail was filed, not one the mail claims. */
+function orcaStartOutcome(
+  message: MailSourceMessage,
+  recorded: WorkerIdentity | null
+): string | undefined {
+  return message.type === 'escalation' &&
+    recorded &&
+    message.id === startOutcomeReportId(recorded.dispatchId)
+    ? recorded.dispatchId
+    : undefined
 }
 
 /** The worker this mail was recorded from when it was written. */
