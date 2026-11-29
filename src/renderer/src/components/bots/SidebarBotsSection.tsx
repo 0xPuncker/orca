@@ -1,4 +1,4 @@
-import React, { useCallback, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { callBotRpc } from '@/lib/bot-hosts'
 import { useFloatingProjectGroupHeaderDrag } from '@/components/sidebar/worktree-list/drag/use-floating-project-group-header-drag'
 import {
@@ -47,6 +47,11 @@ import { BotsRevealProvider } from './bots-sidebar-reveal-context'
 import { SidebarBotsEmptyState } from './SidebarBotsEmptyState'
 import { BotSidebarVirtualRows } from './BotSidebarVirtualRows'
 import { botSidebarVirtualScrollers } from './bot-sidebar-virtual-scroll'
+import { openBotFromSidebar } from './BotRow'
+import {
+  clearBotsKeyboardCycleEntries,
+  publishBotsKeyboardCycleEntries
+} from '@/components/sidebar/worktree-list/navigation/bots-keyboard-cycle-entries'
 
 /** Lists bots from this computer and paired servers in the sidebar. */
 export function SidebarBotsSection({
@@ -157,6 +162,29 @@ export function SidebarBotsSection({
   })
   const listShown = !collapsed && entries.length > 0
   const reveal = useBotsSidebarReveal(listRef, listShown, savedEntries, search.endForReveal)
+  // Previous/Next workspace reaches the bot rows on screen; a folded or searching list has none.
+  const [keyboardCycleOwner] = useState(() => Symbol('bots-keyboard-cycle'))
+  useEffect(() => {
+    if (!listShown || searchOpen) {
+      clearBotsKeyboardCycleEntries(keyboardCycleOwner)
+      return
+    }
+    publishBotsKeyboardCycleEntries(
+      keyboardCycleOwner,
+      entries.flatMap((entry) =>
+        entry.kind === 'bot'
+          ? [
+              {
+                worktreeId: folderWorkspaceKey(entry.home.id),
+                executionHostId: entry.bot.hostId,
+                open: () => openBotFromSidebar(entry.bot, onOpenBot)
+              }
+            ]
+          : []
+      )
+    )
+    return () => clearBotsKeyboardCycleEntries(keyboardCycleOwner)
+  }, [entries, keyboardCycleOwner, listShown, onOpenBot, searchOpen])
   const handleRenameFromPreview = useCallback(
     (entryKey: string) => {
       setPendingRenameKey(entryKey)
