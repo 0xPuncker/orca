@@ -2560,7 +2560,7 @@ html.native-shell .app-layout {
 .native-loader-spin {
   contain: strict;
   will-change: transform;
-  transform: scale(1.001, 0.999);
+  transform: scale(0.999, 0.997);
   opacity: 0.9962;
 }
 
@@ -2572,7 +2572,7 @@ html.native-shell .app-layout {
 .native-loader-grid-cell {
   contain: strict;
   will-change: transform;
-  transform: scale(1.001, 0.999);
+  transform: scale(0.999, 0.997);
 }
 
 .native-loader-grid[data-animation-offscreen] .native-loader-grid-cell {
