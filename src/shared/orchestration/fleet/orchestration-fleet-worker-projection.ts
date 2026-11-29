@@ -180,7 +180,7 @@ function projectHost(
   }
 }
 
-/** Settled, its own retained chat exited, and its host holds the resumable conversation. */
+/** Settled, its own retained chat exited, and its host's record keeps the provider's history. */
 export function projectFleetContinuation(
   worker: FleetDurableWorker,
   session: FleetSessionObservation | undefined
@@ -196,20 +196,14 @@ export function projectFleetContinuation(
   ) {
     return undefined
   }
+  const to = `dispatch:${worker.dispatchId}`
   return {
-    native: 'resumable',
+    history: 'saved',
     endReason: native.endReason,
-    accountChangedAtLastLaunch: native.accountChangedAtLastLaunch,
-    argv: [
-      'orchestration',
-      'send',
-      '--to',
-      `dispatch:${worker.dispatchId}`,
-      '--subject',
-      '...',
-      '--body',
-      '...'
-    ]
+    accountAtLastLaunch: native.accountAtLastLaunch,
+    followUp: native.followUp
+      ? { argv: ['orchestration', 'send', '--to', to, '--subject', '...', '--body', '...'] }
+      : null
   }
 }
 
