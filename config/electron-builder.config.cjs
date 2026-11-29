@@ -280,6 +280,11 @@ const ORCA_MAC_TEAM_ID = '6CX3WHS9HZ'
 module.exports = {
   appId,
   productName: 'Orca',
+  // Ship Stably's patched Electron (OS-compositor zero-CPU native loaders).
+  electronDownload: {
+    mirror: 'https://github.com/stablyai/electron/releases/download/',
+    customDir: 'v45.4.1-stably.1'
+  },
   protocols: [{ name: 'Orca', schemes: ['orca'] }],
   toolsets: { appimage: '1.0.3' },
   ...(devChannelBuildVersion
