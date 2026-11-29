@@ -238,6 +238,7 @@
     "@linear/sdk": "^97.0.0",
     "@orca/process-host": "workspace:*",
     "@parcel/watcher": "^2.5.6",
+    "@stablyai/electron-native-loaders": "^0.1.0",
     "@xterm/addon-serialize": "0.15.0-beta.334",
     "@xterm/headless": "6.1.0-beta.338",
     "agent-browser": "~0.43.0",
