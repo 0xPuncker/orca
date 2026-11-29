@@ -283,7 +283,7 @@ module.exports = {
   // Ship Stably's patched Electron (OS-compositor zero-CPU native loaders).
   electronDownload: {
     mirror: 'https://github.com/stablyai/electron/releases/download/',
-    customDir: 'v45.4.1-stably.1'
+    customDir: 'v45.4.1-stably.2'
   },
   protocols: [{ name: 'Orca', schemes: ['orca'] }],
   toolsets: { appimage: '1.0.3' },

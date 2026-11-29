@@ -2560,19 +2560,23 @@ html.native-shell .app-layout {
 .native-loader-spin {
   contain: strict;
   will-change: transform;
+  transform: scale(1.001, 0.999);
   opacity: 0.9962;
 }
 
 .native-loader-spin[data-animation-offscreen] {
+  transform: none;
   opacity: 1;
 }
 
 .native-loader-grid-cell {
   contain: strict;
   will-change: transform;
+  transform: scale(1.001, 0.999);
 }
 
 .native-loader-grid[data-animation-offscreen] .native-loader-grid-cell {
+  transform: none;
   opacity: 1 !important;
 }
 
@@ -2633,6 +2637,7 @@ html.native-shell .app-layout {
   }
   .native-loader-spin,
   .native-loader-grid .native-loader-grid-cell {
+    transform: none !important;
     opacity: 1 !important;
   }
 }
