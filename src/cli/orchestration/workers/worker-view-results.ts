@@ -20,7 +20,8 @@ export type WorkerProjection = {
     history: string
     endReason: string
     accountAtLastLaunch: string
-    followUp: { argv: string[] } | null
+    followUp: string
+    argv?: string[]
   }
 }
 
