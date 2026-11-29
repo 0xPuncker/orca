@@ -17,7 +17,7 @@ function resolvePlatformInfo(): PlatformInfo {
     shell: process.env.SHELL?.trim() || process.env.ComSpec?.trim() || '',
     displayServer: getLinuxDisplayServer(),
     windowMaterial: parseWindowMaterialArgument(process.argv),
-    nativeLoaders: (process.versions as Record<string, string | undefined>).nativeLoaders === '1'
+    nativeLoaders: Reflect.get(process.versions, 'nativeLoaders') === '1'
   })
 }
 

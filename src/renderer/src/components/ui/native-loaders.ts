@@ -10,10 +10,6 @@ export function hasNativeLoaders(): boolean {
   if (typeof window === 'undefined') {
     return false
   }
-  const detected = (
-    window as unknown as {
-      api?: { platform?: { get?: () => { nativeLoaders?: boolean } } }
-    }
-  ).api?.platform?.get?.()?.nativeLoaders
+  const detected = window.api?.platform?.get?.()?.nativeLoaders
   return detectNativeLoaders(detected)
 }

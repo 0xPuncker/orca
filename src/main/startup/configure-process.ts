@@ -350,8 +350,7 @@ export function enableMainProcessGpuFeatures(): void {
   }
 
   const existingFeatures = app.commandLine.getSwitchValue('enable-features')
-  const nativeLoaders =
-    (process.versions as Record<string, string | undefined>).nativeLoaders === '1'
+  const nativeLoaders = Reflect.get(process.versions, 'nativeLoaders') === '1'
   const features = [
     // Use conservative GPU-channel flags; xterm acceleration needs WebGL rather than global Vulkan/Graphite/WebGPU.
     ...(waylandSession ? [] : ['EarlyEstablishGpuChannel', 'EstablishGpuChannelAsync']),
