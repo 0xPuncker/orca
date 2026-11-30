@@ -12,7 +12,7 @@ import {
 } from '../../../../shared/perf-notices/perf-notice-settings'
 import { canShowPerfNotice, restPerfNotice } from './perf-notice-ledger'
 import {
-  DELETED_WORKSPACE_CODEX_LOGS_NOTICE_BYTES,
+  CODEX_HISTORY_NOTICE_BYTES,
   isDiskAlmostFull
 } from '../../../../shared/diagnostics/perf-notice-signals'
 import { HIDDEN_TAB_MIN } from './perf-notice-rules'
@@ -35,7 +35,7 @@ function stillApplies(notice: PerfNotice): boolean {
   switch (notice.id) {
     case 'hidden-browser-tabs':
       return settings?.browserGuestWorktreeRetentionBudget === false
-    case 'deleted-workspace-codex-logs':
+    case 'codex-history':
       return settings?.deleteChatHistoryWithWorkspace !== true
     case 'disk-almost-full':
       return true
@@ -75,16 +75,16 @@ async function nextNotice(
       return { id: 'hidden-browser-tabs', count, hours }
     }
   }
-  // Why: main caches this reading for a day, and one below the threshold rests the notice a week.
+  // Why: each reading stats every rollout, so one below the threshold rests the notice a week.
   if (
     useAppStore.getState().settings?.deleteChatHistoryWithWorkspace !== true &&
-    mayShow('deleted-workspace-codex-logs', now)
+    mayShow('codex-history', now)
   ) {
-    const bytes = await window.api.memory.readDeletedWorkspaceCodexLogBytes()
-    if (bytes < DELETED_WORKSPACE_CODEX_LOGS_NOTICE_BYTES) {
-      restPerfNotice('deleted-workspace-codex-logs', Date.now())
+    const bytes = await window.api.memory.readCodexHistoryBytes()
+    if (bytes < CODEX_HISTORY_NOTICE_BYTES) {
+      restPerfNotice('codex-history', Date.now())
     } else if (!blocked()) {
-      return { id: 'deleted-workspace-codex-logs', bytes }
+      return { id: 'codex-history', bytes }
     }
   }
   return null

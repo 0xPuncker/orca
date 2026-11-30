@@ -7,12 +7,13 @@ import { TRAILING_ACTIONS_CLASS_NAMES } from '@/components/ui/sonner'
 import { getEffectiveBrowserMemorySaverHours } from '../../../../shared/browser/guest-lifecycle/browser-memory-saver'
 import { withPerfNoticeOff } from '../../../../shared/perf-notices/perf-notice-settings'
 import { formatBytes } from '../../../../shared/text/format-bytes'
+import { requestDeleteAgentHistoryTurnOn } from '../settings/agents/behavior/delete-agent-history-turn-on-request'
 import { recordPerfNoticeShown, snoozePerfNotice } from './perf-notice-ledger'
 
 export type PerfNotice =
   | { id: 'hidden-browser-tabs'; count: number; hours: number }
   | { id: 'disk-almost-full' }
-  | { id: 'deleted-workspace-codex-logs'; bytes: number }
+  | { id: 'codex-history'; bytes: number }
 
 type Copy = {
   title: string
@@ -89,22 +90,23 @@ function copyFor(notice: PerfNotice): Copy {
           }
         }
       }
-    case 'deleted-workspace-codex-logs':
+    case 'codex-history':
       return {
-        title: translate(
-          'perfNotices.deletedWorkspaceCodexLogs.title',
-          'Free up space from deleted workspaces'
-        ),
-        // Why: the button skips the setting's confirmation dialog, so the copy says all it says.
+        title: translate('perfNotices.codexHistory.title', 'Free up space from Codex history'),
         description: translate(
-          'perfNotices.deletedWorkspaceCodexLogs.description',
-          "Codex chats from workspaces you've deleted take up to {{size}}. Turning this on deletes Orca, Claude Code and Codex chats when their workspace is deleted, including ones already deleted. Deleted chats can't be recovered.",
+          'perfNotices.codexHistory.description',
+          'Codex chat history uses {{size}}. Turn on "Delete agent history when a workspace is deleted" to free it as you remove workspaces.',
           { size: formatBytes(notice.bytes) }
         ),
         action: {
-          label: translate('perfNotices.deletedWorkspaceCodexLogs.turnOn', 'Turn on'),
-          onClick: () =>
-            void useAppStore.getState().updateSettings({ deleteChatHistoryWithWorkspace: true })
+          label: translate('perfNotices.codexHistory.turnOn', 'Turn on'),
+          onClick: () => {
+            const { openSettingsTarget, openSettingsPage } = useAppStore.getState()
+            // Why: the setting deletes chats for good, so its own confirmation asks before it turns on.
+            requestDeleteAgentHistoryTurnOn()
+            openSettingsTarget({ pane: 'agents', repoId: null, hostScope: { kind: 'local' } })
+            openSettingsPage()
+          }
         }
       }
   }

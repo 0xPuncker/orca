@@ -26,23 +26,17 @@ export async function discoverAiVaultSessionSources(args: {
   }
   const wslHomeDirs = normalizedWslHomeDirs(options.wslHomeDirs)
 
-  const only = options.agents ? new Set<AiVaultAgent>(options.agents) : null
-  const wanted = (agent: AiVaultAgent): boolean => !only || only.has(agent)
   const [custom, agents] = await Promise.all([
     Promise.all([
-      ...(wanted('opencode') || wanted('opencode2')
-        ? opencodeDiscoveries(options, wslHomeDirs, limitPerAgent, issues)
-        : []),
-      ...(wanted('zcode') ? zcodeDiscoveries(options, wslHomeDirs, limitPerAgent, issues) : []),
-      ...(wanted('hermes') ? hermesDiscoveries(options, wslHomeDirs, limitPerAgent, issues) : []),
-      ...(wanted('antigravity')
-        ? antigravityDiscoveries(options, wslHomeDirs, limitPerAgent, issues)
-        : []),
-      ...(wanted('cursor') ? cursorAcpDiscoveries(options, wslHomeDirs, limitPerAgent, issues) : [])
+      ...opencodeDiscoveries(options, wslHomeDirs, limitPerAgent, issues),
+      ...zcodeDiscoveries(options, wslHomeDirs, limitPerAgent, issues),
+      ...hermesDiscoveries(options, wslHomeDirs, limitPerAgent, issues),
+      ...antigravityDiscoveries(options, wslHomeDirs, limitPerAgent, issues),
+      ...cursorAcpDiscoveries(options, wslHomeDirs, limitPerAgent, issues)
     ]),
     Promise.all(
       Object.entries(AI_VAULT_AGENT_SOURCES).flatMap(([agent, source]) =>
-        source && wanted(agent as AiVaultAgent)
+        source
           ? [
               agentDiscoveries(
                 agent as AiVaultAgent,
@@ -57,8 +51,7 @@ export async function discoverAiVaultSessionSources(args: {
       )
     )
   ])
-  const discoveries = [...custom, ...agents.flat()]
-  return only ? discoveries.filter((discovery) => only.has(discovery.agent)) : discoveries
+  return [...custom, ...agents.flat()]
 }
 
 async function agentDiscoveries(

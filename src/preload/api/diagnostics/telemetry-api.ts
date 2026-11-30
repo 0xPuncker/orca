@@ -36,7 +36,7 @@ export type DiagnosticsUploadPayload =
 export type MemoryApi = {
   getSnapshot: (admission?: ResourceViewAdmission) => Promise<MemorySnapshot>
   readPerfNoticeSignals: () => Promise<PerfNoticeSignals | null>
-  readDeletedWorkspaceCodexLogBytes: () => Promise<number>
+  readCodexHistoryBytes: () => Promise<number>
   countHiddenBrowserPages: (hiddenForMs: number) => Promise<number>
   resourceWindowVisible: () => Promise<boolean>
   onResourceWindowVisibility: (callback: (visible: boolean) => void) => () => void

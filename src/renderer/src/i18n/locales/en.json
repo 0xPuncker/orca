@@ -2102,9 +2102,9 @@
           "codex": "codex",
           "history": "history"
         },
-        "deletedWorkspaceCodexLogs": {
-          "label": "Chats from deleted workspaces",
-          "description": "Suggest deleting chats along with their workspace when Codex chats from deleted workspaces take up space."
+        "codexHistory": {
+          "label": "Large Codex history",
+          "description": "Suggest deleting agent history with its workspace when Codex history takes up a lot of space."
         }
       }
     },
@@ -31552,9 +31552,9 @@
       "reviewOld": "Review old workspaces"
     },
     "dontShowAgain": "Don't show again",
-    "deletedWorkspaceCodexLogs": {
-      "title": "Free up space from deleted workspaces",
-      "description": "Codex chats from workspaces you've deleted take up to {{size}}. Turning this on deletes Orca, Claude Code and Codex chats when their workspace is deleted, including ones already deleted. Deleted chats can't be recovered.",
+    "codexHistory": {
+      "title": "Free up space from Codex history",
+      "description": "Codex chat history uses {{size}}. Turn on \"Delete agent history when a workspace is deleted\" to free it as you remove workspaces.",
       "turnOn": "Turn on"
     }
   },

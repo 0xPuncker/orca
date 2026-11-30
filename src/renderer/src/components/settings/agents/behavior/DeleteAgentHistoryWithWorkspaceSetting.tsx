@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useEffect, useState, useSyncExternalStore } from 'react'
 import { useTranslate } from '@/i18n/use-translate'
 import { useAppStore } from '@/store'
 import { useAppStateValue } from '@/store/retained-views/app-state-view'
@@ -22,6 +22,11 @@ import { formatBytes } from '../../../../../../shared/text/format-bytes'
 import { getDeleteAgentHistorySearchEntry } from './delete-agent-history-search'
 import { useCodexHistoryDiskUsage } from './use-codex-history-disk-usage'
 import { matchesSettingsSearch } from '../../search/settings-search'
+import {
+  isDeleteAgentHistoryTurnOnPending,
+  subscribeDeleteAgentHistoryTurnOn,
+  takeDeleteAgentHistoryTurnOn
+} from './delete-agent-history-turn-on-request'
 
 /** The host that owns the workspaces deletes their chat history, so the switch reads and writes that host. */
 export function DeleteAgentHistoryWithWorkspaceSetting({
@@ -52,6 +57,22 @@ export function DeleteAgentHistoryWithWorkspaceSetting({
   const diskUsage = useCodexHistoryDiskUsage(hostScope.target, matchesSettingsSearch(query, search))
   const [confirming, setConfirming] = useState(false)
   const enabled = setting.state === 'ready' && setting.value
+  const turnOnRequested = useSyncExternalStore(
+    subscribeDeleteAgentHistoryTurnOn,
+    isDeleteAgentHistoryTurnOnPending
+  )
+  // Why: the notice's Turn on lands here so this machine's switch asks first, as a click on it does.
+  useEffect(() => {
+    if (
+      turnOnRequested &&
+      hostScope.target.kind === 'local' &&
+      setting.state === 'ready' &&
+      takeDeleteAgentHistoryTurnOn() &&
+      !setting.value
+    ) {
+      setConfirming(true)
+    }
+  }, [turnOnRequested, hostScope.target.kind, setting])
   const historySize =
     diskUsage && diskUsage.rollouts > 0 && setting.state !== 'unsupported'
       ? formatBytes(diskUsage.bytes)

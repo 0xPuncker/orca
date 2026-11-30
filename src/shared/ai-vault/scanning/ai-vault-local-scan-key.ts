@@ -14,7 +14,6 @@ export function aiVaultLocalScanScopeKey(args?: AiVaultListArgs): string {
     scopePaths: [...new Set(args?.scopePaths ?? [])].sort(),
     includeAntigravityIdeSessions: args?.includeAntigravityIdeSessions === true,
     // A scope-only result lacks the newest sessions elsewhere, so it never serves a full request.
-    ...(args?.scopeOnly === true ? { scopeOnly: true } : {}),
-    ...(args?.agents ? { agents: [...new Set(args.agents)].sort() } : {})
+    ...(args?.scopeOnly === true ? { scopeOnly: true } : {})
   })
 }

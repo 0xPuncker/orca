@@ -240,8 +240,6 @@ export type AiVaultListArgs = {
   scopePaths?: readonly string[]
   /** Return only scopePaths sessions, without the global recency pass. Older hosts ignore it; clients still filter. */
   scopeOnly?: boolean
-  /** This host's sessions of only these agents; others are never discovered or parsed. */
-  agents?: readonly AiVaultAgent[]
   executionHostScope?: ExecutionHostScope
   requestToken?: string
 }

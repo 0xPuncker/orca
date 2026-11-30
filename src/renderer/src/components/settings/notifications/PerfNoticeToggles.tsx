@@ -45,16 +45,13 @@ export function PerfNoticeToggles({
       />
       <NotificationSettingToggle
         icon={<History className="size-4" />}
-        label={t(
-          'settings.notifications.perfNotices.deletedWorkspaceCodexLogs.label',
-          'Chats from deleted workspaces'
-        )}
+        label={t('settings.notifications.perfNotices.codexHistory.label', 'Large Codex history')}
         description={t(
-          'settings.notifications.perfNotices.deletedWorkspaceCodexLogs.description',
-          'Suggest deleting chats along with their workspace when Codex chats from deleted workspaces take up space.'
+          'settings.notifications.perfNotices.codexHistory.description',
+          'Suggest deleting agent history with its workspace when Codex history takes up a lot of space.'
         )}
-        checked={!isPerfNoticeOff(settings, 'deleted-workspace-codex-logs')}
-        onToggle={() => toggle('deleted-workspace-codex-logs')}
+        checked={!isPerfNoticeOff(settings, 'codex-history')}
+        onToggle={() => toggle('codex-history')}
       />
     </>
   )

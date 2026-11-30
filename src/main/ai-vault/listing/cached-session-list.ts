@@ -115,7 +115,6 @@ export async function listAiVaultSessions(
           unlimited: args?.unlimited,
           scopePaths: args?.scopePaths ? scope.scanScopePaths : undefined,
           scopeOnly: args?.scopeOnly,
-          agents: args?.agents,
           ...roots,
           // Listing only: search has no conversation to index in these sessions.
           cursorAcpSessions: cursorChatAcpSessions()
