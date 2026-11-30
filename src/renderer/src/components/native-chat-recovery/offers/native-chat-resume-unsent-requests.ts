@@ -1,6 +1,6 @@
 import type { ResumeCandidate, ResumeFailure } from '../tree/native-chat-resume-on-restart-grouping'
 
-// A lost reply is not a delivery receipt; retain uncertainty until the host supplies current facts.
+// A lost reply can outlive this window's pending action.
 
 export function createUnsentResumes() {
   const unsentResumes = new Map<string, number>()
@@ -45,19 +45,17 @@ export function createUnsentResumes() {
   /**
    * Shows the host's answer with this window's marks: a chat that may have continued reads as one
    * unconfirmed failure, and one that continued is hidden, whether the host lists it as an offer,
-   * a failure or both. A mark outlives the run that set it and holds until the host stops listing
-   * the chat, or the person explicitly retries or dismisses it; no clock is compared across hosts.
-   * `authoritative`: a full host read (or a dismissal's answer) published while no resume of this
-   * window runs, so every reservation this window made has settled. Only such an answer ends a
-   * mark; an action's own answer can omit a chat the host is still holding, and a republished
-   * answer can predate the mark.
+   * a failure or both. An unconfirmed mark lasts for the occurrence or until explicitly cleared:
+   * even an idle read can omit a chat the host still holds after a lost reply. A continued mark
+   * can end when an idle host read or a dismissal's answer stops listing it. Other answers may
+   * omit a chat still held or predate the mark.
    */
   function withUnsentResumes<T extends HostAnswer>(answer: T, authoritative = false): T {
     if (unsentResumes.size === 0 && continuedResumes.size === 0) {
       return answer
     }
-    if (authoritative) {
-      pruneUnlisted(answer)
+    if (authoritative && continuedResumes.size > 0) {
+      pruneUnlistedContinued(answer)
     }
     if (unsentResumes.size === 0 && continuedResumes.size === 0) {
       return answer
@@ -85,15 +83,10 @@ export function createUnsentResumes() {
     }
   }
 
-  function pruneUnlisted(answer: HostAnswer): void {
+  function pruneUnlistedContinued(answer: HostAnswer): void {
     const listed = new Set<string>()
     answer.candidates.forEach((row) => listed.add(row.sessionId))
     answer.failed.forEach((row) => listed.add(row.sessionId))
-    for (const sessionId of unsentResumes.keys()) {
-      if (!listed.has(sessionId)) {
-        unsentResumes.delete(sessionId)
-      }
-    }
     for (const sessionId of continuedResumes) {
       if (!listed.has(sessionId)) {
         continuedResumes.delete(sessionId)

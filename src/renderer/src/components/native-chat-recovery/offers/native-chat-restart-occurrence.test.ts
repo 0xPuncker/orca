@@ -334,6 +334,30 @@ function closeSummary(store: Awaited<ReturnType<typeof occurrence>>): void {
   store.releaseFinishedNativeChatRestartRun()
 }
 
+it('keeps a lost reply marked when the renderer becomes idle before the host releases its reservation', async () => {
+  const store = await occurrence()
+  const first = store.continueNativeChatRestartOffer(['a'])
+  const second = store.continueNativeChatRestartOffer(['b'])
+  // The transport lost A's reply while the host still holds its cut.
+  offered = [chat('failed')]
+  markUnsentTo.get('a')!(['a'], 5)
+  replyTo.get('a')!({
+    attempted: ['a'],
+    continued: [{ sessionId: 'a', outcome: 'unknown' }],
+    skipped: new Set()
+  })
+  await first
+  replyTo.get('b')!(answered(['b']))
+  await second
+  closeSummary(store)
+  // The idle reconciliation omitted A, but the same cut is listed when its reservation expires.
+  offered = [chat('a'), chat('failed')]
+  await store.readNativeChatRestartOffer()
+  expect(startRestartContinue(store, ['a'])).toBe('busy')
+  expect(sent).toEqual([['a'], ['b']])
+  store.dispose()
+})
+
 it('keeps a retried failure that may have continued out of Retry after its summary closes', async () => {
   offered = [chat('b')]
   hostFailed = [refusal('a'), refusal('c')]
