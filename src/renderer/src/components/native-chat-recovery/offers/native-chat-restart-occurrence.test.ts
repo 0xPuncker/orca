@@ -328,6 +328,66 @@ it('never offers again a chat that continued once its summary is closed', async 
   store.dispose()
 })
 
+function closeSummary(store: Awaited<ReturnType<typeof occurrence>>): void {
+  store.markFinishedNativeChatRestartRunShown(store.getNativeChatRestartRun()!)
+  store.releaseFinishedNativeChatRestartRun()
+}
+
+it('keeps a retried failure that may have continued out of Retry after its summary closes', async () => {
+  offered = [chat('b')]
+  hostFailed = [refusal('a'), refusal('c')]
+  const store = await occurrence()
+  const first = store.continueNativeChatRestartOffer(['a'])
+  replyTo.get('a')!({
+    attempted: ['a'],
+    continued: [{ sessionId: 'a', outcome: 'unknown' }],
+    skipped: new Set()
+  })
+  await first
+  // c's reply is lost on the way back: it may have continued too.
+  const second = store.continueNativeChatRestartOffer(['c'])
+  markUnsentTo.get('c')!(['c'], Date.now())
+  replyTo.get('c')!({ attempted: ['c'], continued: [], skipped: new Set() })
+  await second
+  closeSummary(store)
+  // The host still lists both under their old, retryable failure.
+  await store.readNativeChatRestartOffer()
+  expect(
+    store.getNativeChatRestartOffer().failed.map((row) => [row.sessionId, row.outcome])
+  ).toEqual([
+    ['a', 'unconfirmed'],
+    ['c', 'unconfirmed']
+  ])
+  expect(startRestartContinue(store, ['a'])).toBe('busy')
+  expect(startRestartContinue(store, ['c'])).toBe('busy')
+  expect(sent).toEqual([['a'], ['c']])
+  store.dispose()
+})
+
+it('offers a continued chat again only once the host records it cut anew', async () => {
+  const store = await occurrence()
+  const first = store.continueNativeChatRestartOffer(['a'])
+  replyTo.get('a')!(answered(['a']))
+  await first
+  closeSummary(store)
+  offered = [{ ...chat('a'), recordedAt: Date.now() + 60_000 }, chat('b')]
+  await store.readNativeChatRestartOffer()
+  expect(store.getNativeChatRestartOffer().candidates.map((row) => row.sessionId)).toEqual([
+    'a',
+    'b'
+  ])
+  expect(startRestartContinue(store, ['a'])).toBe('accepted')
+  store.dispose()
+})
+
+it('never admits an offer the host also lists as a failure a retry cannot help', async () => {
+  hostFailed = [{ ...refusal('a'), retryable: false }]
+  const store = await occurrence()
+  expect(startRestartContinue(store, ['a'])).toBe('busy')
+  expect(sent).toEqual([])
+  store.dispose()
+})
+
 it('leaves a report closed during the closing re-read closed', async () => {
   const {
     consumeNativeChatResumeOnRestartDialogRequest,

@@ -21039,6 +21039,7 @@
         "dismissAll": "Dismiss all",
         "open": "Open",
         "dismiss": "Dismiss",
+        "dismissWhileResuming": "Available once resuming finishes",
         "retry": "Retry",
         "stateResumed": "Resumed",
         "stateNeedsYou": "Needs you",

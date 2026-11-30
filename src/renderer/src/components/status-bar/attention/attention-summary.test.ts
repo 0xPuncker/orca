@@ -13,6 +13,8 @@ import {
   nextResumeRun,
   settleResumeRunAction
 } from '../../native-chat-recovery/runs/native-chat-resume-run'
+import { resumeRunFailures } from '../../native-chat-recovery/runs/native-chat-resume-run-view'
+import { resumeToastView } from '../../native-chat-recovery/toast/native-chat-resume-toast-view'
 
 const chat = (sessionId: string): ResumeCandidate => ({
   sessionId,
@@ -111,6 +113,32 @@ describe('summarizeResumeHost after a refusal with no failure on file', () => {
     )
     expect(summary.pendingIds).toEqual(['other'])
   })
+})
+
+describe('summarizeResumeHost agrees with the resume toast', () => {
+  it.each([[['a']], [['a', 'b']]])(
+    'counts refusals with no failure on file as the toast does: %j',
+    (refused) => {
+      const chats = [...refused, 'ok'].map(chat)
+      const run = settleResumeRunAction(
+        nextResumeRun(null, chats, 1, 'user'),
+        new Set(chats.map((row) => row.sessionId)),
+        new Set(chats.map((row) => row.sessionId)),
+        new Set(),
+        [
+          ...refused.map((sessionId) => ({ sessionId, outcome: 'refused' as const })),
+          { sessionId: 'ok', outcome: 'continued' as const }
+        ]
+      )
+      const offer = { candidates: refused.map(chat), failed: [] }
+      const toast = resumeToastView(run, offer.candidates, resumeRunFailures(run, offer.failed))
+      const summary = summarizeResumeHost(offer, run)
+      expect(toast.counts.failed).toBe(refused.length)
+      expect(summary.failureIds).toEqual(refused)
+      expect(summary.pendingIds).toEqual([])
+      expect(summary.retryIds).toEqual([])
+    }
+  )
 })
 
 describe('summarizeAttention', () => {

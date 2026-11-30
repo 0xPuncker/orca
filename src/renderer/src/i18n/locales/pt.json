@@ -22168,6 +22168,7 @@
         "dismissAll": "Descartar tudo",
         "open": "Abrir",
         "dismiss": "Descartar",
+        "dismissWhileResuming": "Disponível quando a retomada terminar",
         "retry": "Tentar novamente",
         "stateResumed": "Retomado",
         "stateNeedsYou": "Precisa de você",

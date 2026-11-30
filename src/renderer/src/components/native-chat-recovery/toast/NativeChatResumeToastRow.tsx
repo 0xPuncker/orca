@@ -105,6 +105,10 @@ export function NativeChatResumeToastRow({
 }): React.JSX.Element {
   const t = useTranslate()
   const actions = rowActions(row, remote, t)
+  const dismissWaits = t(
+    'auto.components.NativeChatResumeToast.dismissWhileResuming',
+    'Available once resuming finishes'
+  )
   const reason = row.openOnly
     ? t('auto.components.NativeChatResumeFailureGuidance.fallbackShort', 'Couldn’t resume.')
     : row.failure
@@ -133,28 +137,42 @@ export function NativeChatResumeToastRow({
         )}
         {actions.length > 0 && (
           <div className="mt-1 flex flex-wrap gap-1">
-            {actions.map((action) => (
-              <Button
-                key={action}
-                // Dismiss deletes the offer, so it sits apart and quieter than the ways to continue.
-                variant={
-                  action === 'dismiss'
-                    ? 'muted-field-icon'
-                    : action === actions[0]
-                      ? 'outline'
-                      : 'ghost'
-                }
-                size="xs"
-                className={action === 'dismiss' ? 'ml-auto' : undefined}
-                // Each chat resumes on its own, so Resume, Retry and Open stay live while other
-                // chats resume; a dismissal still waits, as it would discard their replies.
-                disabled={busy && action === 'dismiss'}
-                aria-label={`${actionLabel(action, row, t)}: ${name}`}
-                onClick={() => onAction(action, row.candidate.sessionId)}
-              >
-                {actionLabel(action, row, t)}
-              </Button>
-            ))}
+            {actions.map((action) => {
+              // Each chat resumes on its own, so Resume, Retry and Open stay live while other chats
+              // resume. A dismissal still waits, as it would discard their replies; it stays
+              // focusable and says why, which a plain disabled button could not.
+              const waits = busy && action === 'dismiss'
+              const label = `${actionLabel(action, row, t)}: ${name}`
+              return (
+                <Button
+                  key={action}
+                  // Dismiss deletes the offer, so it sits apart and quieter than the ways to continue.
+                  variant={
+                    action === 'dismiss'
+                      ? 'muted-field-icon'
+                      : action === actions[0]
+                        ? 'outline'
+                        : 'ghost'
+                  }
+                  size="xs"
+                  className={
+                    action === 'dismiss'
+                      ? `ml-auto${waits ? ' cursor-not-allowed' : ''}`
+                      : undefined
+                  }
+                  aria-disabled={waits || undefined}
+                  title={waits ? dismissWaits : undefined}
+                  aria-label={waits ? `${label}. ${dismissWaits}` : label}
+                  onClick={() => {
+                    if (!waits) {
+                      onAction(action, row.candidate.sessionId)
+                    }
+                  }}
+                >
+                  {actionLabel(action, row, t)}
+                </Button>
+              )
+            })}
           </div>
         )}
       </div>

@@ -8,6 +8,7 @@ import { resumeFailureRetryable } from '../../native-chat-recovery/failures/nati
 import {
   resumeRunFailures,
   resumeRunNotRepeatable,
+  resumeRunRefused,
   resumeRunView
 } from '../../native-chat-recovery/runs/native-chat-resume-run-view'
 
@@ -81,7 +82,11 @@ export function summarizeResumeHost(
       )
       .map((candidate) => candidate.sessionId),
     running: running ? { done: view?.counts.done ?? 0, total: view?.counts.total ?? 0 } : null,
-    failureIds: waiting.map((failure) => failure.sessionId),
+    // A refusal with no failure on file is open only in the toast, and counted there as failed.
+    failureIds: [
+      ...waiting.map((failure) => failure.sessionId),
+      ...[...resumeRunRefused(run)].filter((id) => !failureBySession.has(id) && !inRun.has(id))
+    ],
     // Same rule as the resume toast's Retry, so the pill never retries what the toast wouldn't.
     retryIds: waiting.filter(resumeFailureRetryable).map((failure) => failure.sessionId),
     unconfirmed: waiting.some((failure) => failure.outcome === 'unconfirmed'),

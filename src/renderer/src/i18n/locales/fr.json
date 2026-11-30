@@ -20877,6 +20877,7 @@
         "dismissAll": "Tout ignorer",
         "open": "Ouvrir",
         "dismiss": "Ignorer",
+        "dismissWhileResuming": "Disponible une fois la reprise terminée",
         "retry": "Réessayer",
         "stateResumed": "Repris",
         "stateNeedsYou": "A besoin de vous",

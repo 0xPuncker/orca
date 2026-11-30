@@ -21573,6 +21573,7 @@
         "dismissAll": "Скрыть все",
         "open": "Открыть",
         "dismiss": "Скрыть",
+        "dismissWhileResuming": "Станет доступно после завершения возобновления",
         "retry": "Повторить",
         "stateResumed": "Возобновлён",
         "stateNeedsYou": "Ждёт вас",

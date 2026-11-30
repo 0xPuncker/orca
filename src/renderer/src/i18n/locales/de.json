@@ -20978,6 +20978,7 @@
         "dismissAll": "Alle verwerfen",
         "open": "Öffnen",
         "dismiss": "Verwerfen",
+        "dismissWhileResuming": "Verfügbar, sobald das Fortsetzen abgeschlossen ist",
         "retry": "Wiederholen",
         "stateResumed": "Fortgesetzt",
         "stateNeedsYou": "Braucht dich",

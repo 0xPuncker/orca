@@ -20736,6 +20736,7 @@
         "dismissAll": "全部忽略",
         "open": "開啟",
         "dismiss": "忽略",
+        "dismissWhileResuming": "恢復完成後可用",
         "retry": "重試",
         "stateResumed": "已恢復",
         "stateNeedsYou": "需要你",

@@ -20017,6 +20017,7 @@
         "dismissAll": "すべて非表示",
         "open": "開く",
         "dismiss": "非表示",
+        "dismissWhileResuming": "再開が終わると使用できます",
         "retry": "再試行",
         "stateResumed": "再開済み",
         "stateNeedsYou": "対応が必要",

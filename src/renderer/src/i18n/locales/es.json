@@ -20509,6 +20509,7 @@
         "dismissAll": "Descartar todo",
         "open": "Abrir",
         "dismiss": "Descartar",
+        "dismissWhileResuming": "Disponible cuando termine la reanudación",
         "retry": "Reintentar",
         "stateResumed": "Reanudado",
         "stateNeedsYou": "Te necesita",

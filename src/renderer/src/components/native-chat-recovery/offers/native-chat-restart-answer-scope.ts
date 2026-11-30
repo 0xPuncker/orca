@@ -5,8 +5,18 @@ import { resumeFailureRetryable } from '../failures/native-chat-resume-failure-g
 /** The chats a person's resume can name: what the host offers, and failures a retry could help,
  *  by the same rule as the toast's Retry and the status bar's. */
 export function resumableRows(offer: NativeChatRestartOffer): ReadonlyMap<string, ResumeCandidate> {
-  const retryable = offer.failed.filter((failure) => resumeFailureRetryable(failure))
-  return new Map([...offer.candidates, ...retryable].map((row) => [row.sessionId, row]))
+  const retryable: ResumeCandidate[] = []
+  // A failure a retry cannot help wins over an offer of the same chat.
+  const blocked = new Set<string>()
+  for (const failure of offer.failed) {
+    if (resumeFailureRetryable(failure)) {
+      retryable.push(failure)
+    } else {
+      blocked.add(failure.sessionId)
+    }
+  }
+  const offered = offer.candidates.filter((row) => !blocked.has(row.sessionId))
+  return new Map([...offered, ...retryable].map((row) => [row.sessionId, row]))
 }
 
 /**

@@ -20039,6 +20039,7 @@
         "dismissAll": "全部忽略",
         "open": "打开",
         "dismiss": "忽略",
+        "dismissWhileResuming": "恢复完成后可用",
         "retry": "重试",
         "stateResumed": "已恢复",
         "stateNeedsYou": "需要你",
