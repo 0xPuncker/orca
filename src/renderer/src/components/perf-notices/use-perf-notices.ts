@@ -93,14 +93,20 @@ async function nextNotice(
     } finally {
       tracking.codexHistoryReading = false
     }
-    // Why: a reading this window walked away from (blur) says nothing, so it neither rests nor shows.
+    // Why: a reading this window walked away from (blur) says nothing; an hour's rest bounds the
+    // walks repeated focus changes could restart, and the notice can still show after it.
     if (tracking.codexHistoryLeft) {
+      restPerfNotice('codex-history', Date.now(), 'abandoned')
       return null
     }
     if (!reading || reading.bytes < CODEX_HISTORY_NOTICE_BYTES) {
       // Why: each reading stats every rollout. A complete one under the threshold rests the notice a
       // week; a failed or cut-short one proves nothing, so it waits a day before walking again.
-      restPerfNotice('codex-history', Date.now(), reading?.complete === true)
+      restPerfNotice(
+        'codex-history',
+        Date.now(),
+        reading?.complete === true ? 'settled' : 'unknown'
+      )
       return null
     }
     if (!blocked()) {
