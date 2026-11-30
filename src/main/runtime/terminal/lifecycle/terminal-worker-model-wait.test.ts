@@ -11,7 +11,10 @@ import { createRootDispatch } from '../../orchestration/db/root-dispatch-test-fi
 import { stopReportId } from '../../orchestration/workers/turn-stops/worker-turn-stop-report'
 import { parseRelayedMessage } from '../../orchestration/legacy-remote-home/federation-sync-message'
 import type { TerminalModelWait } from '../../../agent-hooks/server/server-model-wait'
-import { readWorkerModelWaitStall } from '../../orchestration/workers/turn-stops/worker-model-wait-stalls'
+import {
+  readWorkerModelWaitStall,
+  workerModelWaitStallCount
+} from '../../orchestration/workers/turn-stops/worker-model-wait-stalls'
 import { RuntimeTerminalWorkerModelWait } from './terminal-worker-model-wait'
 
 const HANDLE = 'term_worker'
@@ -339,4 +342,65 @@ it('shows a terminal Claude stall in worker status until its reply area changes'
   // A reply streaming again sends no hook; the screen alone ends the stall.
   screen.splice(1, 0, '⏺ The config sets the port to 8080')
   expect(readWorkerModelWaitStall(dispatchId)).toBeUndefined()
+})
+
+it('skips terminal screen reads when PTY output is unchanged and clears on owner teardown', async () => {
+  db = new OrchestrationDb(':memory:')
+  const { dispatchId } = localRoute(db)
+  const screen = ['⏺ Reading the config', '✻ Zigzagging… (12m 0s)', '❯', FOOTER]
+  let screenReads = 0
+  let waiting = true
+  let clearOwner: (() => void) | undefined
+  const headlessState = {
+    outputSequence: 42,
+    emulator: { getAppliedSize: () => ({ cols: 120, rows: 40 }) }
+  }
+  const watcher = Object.assign(observer(db, screen), {
+    headlessTerminals: new Map([['pty-1', headlessState]]),
+    readLiveTerminalScreenLines: () => {
+      screenReads += 1
+      return [...screen]
+    }
+  }) as RuntimeTerminalWorkerModelWait
+  const baseline = workerModelWaitStallCount()
+  await observeStalledStretch(watcher, {
+    ...stalledStretch(),
+    stillWaiting: () => waiting,
+    onCleared: (clear) => {
+      clearOwner = clear
+    }
+  })
+  expect(screenReads).toBe(3)
+  expect(workerModelWaitStallCount()).toBe(baseline + 1)
+
+  // Repeated reads with unchanged PTY output perform zero additional screen projections.
+  for (let i = 0; i < 100; i++) {
+    expect(readWorkerModelWaitStall(dispatchId)).toBeDefined()
+  }
+  expect(screenReads).toBe(3)
+
+  // A spinner tick bumps outputSequence once, re-checks once, and caches the new sequence.
+  headlessState.outputSequence = 43
+  screen[1] = '✻ Zigzagging… (12m 30s)'
+  expect(readWorkerModelWaitStall(dispatchId)).toBeDefined()
+  expect(readWorkerModelWaitStall(dispatchId)).toBeDefined()
+  expect(screenReads).toBe(4)
+
+  // Hook invalidation skips screen reads completely.
+  waiting = false
+  expect(readWorkerModelWaitStall(dispatchId)).toBeUndefined()
+  expect(screenReads).toBe(4)
+
+  // Owner teardown removes the stall entry immediately without a subsequent read.
+  waiting = true
+  await observeStalledStretch(watcher, {
+    ...stalledStretch(),
+    stillWaiting: () => waiting,
+    onCleared: (clear) => {
+      clearOwner = clear
+    }
+  })
+  expect(workerModelWaitStallCount()).toBe(baseline + 1)
+  clearOwner?.()
+  expect(workerModelWaitStallCount()).toBe(baseline)
 })

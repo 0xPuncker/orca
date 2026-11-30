@@ -25,6 +25,8 @@ export type TerminalModelWait = {
    *  and its notice keeps the same key. */
   toolReturn: () => number | null | undefined
   setToolReturn: (at: number | null) => void
+  /** Registers a disposer called when this stretch ends, moves, or its pane is torn down. */
+  onCleared?: (clear: () => void) => void
 }
 
 type ModelWaitAgent = 'claude' | 'codex'
@@ -41,6 +43,8 @@ type PaneModelWait = {
   transcriptPath?: string
   /** The stretch (its `since`) whose transcript was read, and what the read found. */
   transcriptRead?: { since: number; toolReturnedAt: number | null }
+  /** Disposer for this pane's recorded model-wait stall entry, if any. */
+  clearStall?: () => void
 }
 
 // Interrupt: the only hook an Esc-cancelled Codex turn fires.
@@ -103,6 +107,7 @@ export abstract class AgentHookServerModelWait extends AgentHookServerIngestNorm
       return
     }
     const wait = this.startModelWait(paneKey, now, agent)
+    clearWaitStall(wait)
     wait.since = now
     wait.session = session ?? wait.session
     if (lead) {
@@ -161,6 +166,7 @@ export abstract class AgentHookServerModelWait extends AgentHookServerIngestNorm
     if (!wait) {
       return
     }
+    clearWaitStall(wait)
     this.modelWaits.delete(from)
     this.modelWaits.set(toPaneKey, wait)
     this.modelWaitTimers.move(from, toPaneKey)
@@ -186,6 +192,7 @@ export abstract class AgentHookServerModelWait extends AgentHookServerIngestNorm
   }
 
   protected clearModelWaits(): void {
+    this.modelWaits.forEach(clearWaitStall)
     this.modelWaits.clear()
     this.modelWaitTimers.clear()
     this.batchingPanes.clear()
@@ -207,6 +214,7 @@ export abstract class AgentHookServerModelWait extends AgentHookServerIngestNorm
   }
 
   private endModelWait(paneKey: string): void {
+    clearWaitStall(this.modelWaits.get(paneKey))
     this.modelWaits.delete(paneKey)
     this.modelWaitTimers.cancel(paneKey)
   }
@@ -229,8 +237,7 @@ export abstract class AgentHookServerModelWait extends AgentHookServerIngestNorm
     // A background task keeps the row working (monitoring) after the lead's turn is done.
     const status = this.state.lastStatusByPaneKey.get(paneKey)?.payload
     if (status?.state !== 'working' || status.workingMode === 'monitoring') {
-      this.modelWaits.delete(paneKey)
-      return
+      return this.endModelWait(paneKey)
     }
     // Codex sends PostToolUse for each call it reports: an open one is tool time.
     if (wait.tools.size > 0 && (this.batchingPanes.has(paneKey) || wait.agent === 'codex')) {
@@ -247,6 +254,7 @@ export abstract class AgentHookServerModelWait extends AgentHookServerIngestNorm
           toolMaybeOpen: wait.tools.size > 0,
           stillWaiting: () => this.modelWaits.get(paneKey) === wait && wait.since === since,
           toolSeenRunning: () => {
+            clearWaitStall(wait)
             wait.since = Date.now()
           },
           ...(wait.transcriptPath ? { transcriptPath: wait.transcriptPath } : {}),
@@ -254,6 +262,11 @@ export abstract class AgentHookServerModelWait extends AgentHookServerIngestNorm
             wait.transcriptRead?.since === since ? wait.transcriptRead.toolReturnedAt : undefined,
           setToolReturn: (toolReturnedAt) => {
             wait.transcriptRead = { since, toolReturnedAt }
+          },
+          onCleared: (clear) => {
+            if (this.modelWaits.get(paneKey) !== wait || wait.since !== since) return clear()
+            wait.clearStall?.()
+            wait.clearStall = clear
           }
         }).catch(() => false)
       : false
@@ -261,16 +274,21 @@ export abstract class AgentHookServerModelWait extends AgentHookServerIngestNorm
       return
     }
     // No worker on the pane: nothing to tell anyone until its next hook.
-    if (keep) {
-      rearm(TERMINAL_MODEL_WAIT_MS)
-    } else {
-      this.modelWaits.delete(paneKey)
-    }
+    if (keep) rearm(TERMINAL_MODEL_WAIT_MS)
+    else this.endModelWait(paneKey)
   }
 
   private fromNestedSession(paneKey: string, event: AgentHookEventPayload): boolean {
     const known = this.modelWaits.get(paneKey)
     const session = event.providerSession?.id
     return Boolean(known?.session && session && session !== known.session && known.tools.size > 0)
+  }
+}
+
+function clearWaitStall(wait: PaneModelWait | undefined): void {
+  const clear = wait?.clearStall
+  if (clear) {
+    wait.clearStall = undefined
+    clear()
   }
 }

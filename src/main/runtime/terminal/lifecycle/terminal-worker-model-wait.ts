@@ -62,12 +62,45 @@ export abstract class RuntimeTerminalWorkerModelWait extends RuntimePtyExitWorke
     if (wait.stillWaiting()) {
       // A resumed reply fires no hook: the stall holds only while the reply area stays unchanged.
       const silentScreen = claudeReplyScreen(after)
+      let cachedRev = this.terminalScreenRevision(ptyId)
       this.reportTerminalModelWait(handle, paneKey, wait, toolReturnedAt, () => {
+        if (!wait.stillWaiting()) {
+          return false
+        }
+        const rev = this.terminalScreenRevision(ptyId)
+        if (
+          rev !== null &&
+          cachedRev !== null &&
+          rev.state === cachedRev.state &&
+          rev.outputSequence === cachedRev.outputSequence &&
+          rev.cols === cachedRev.cols &&
+          rev.rows === cachedRev.rows
+        ) {
+          return true
+        }
         const now = this.readLiveTerminalScreenLines(ptyId)
-        return wait.stillWaiting() && now !== null && claudeReplyScreen(now) === silentScreen
+        if (now === null || claudeReplyScreen(now) !== silentScreen) {
+          return false
+        }
+        cachedRev = rev
+        return true
       })
     }
     return true
+  }
+
+  private terminalScreenRevision(ptyId: string): {
+    state: unknown
+    outputSequence: number
+    cols: number
+    rows: number
+  } | null {
+    const state = this.headlessTerminals?.get(ptyId)
+    if (!state) {
+      return null
+    }
+    const { cols, rows } = state.emulator.getAppliedSize()
+    return { state, outputSequence: state.outputSequence, cols, rows }
   }
 
   private reportTerminalModelWait(
@@ -95,7 +128,10 @@ export abstract class RuntimeTerminalWorkerModelWait extends RuntimePtyExitWorke
           toolReturnedAt !== null ? `tool:${toolReturnedAt}` : `${wait.turnKey}:${wait.since}`,
         waitedMs: Date.now() - (toolReturnedAt ?? wait.since),
         ...(toolReturnedAt !== null ? { toolReturnedAt } : {}),
-        stillWaiting
+        stillWaiting,
+        onStallRecorded: (clear) => {
+          wait.onCleared?.(clear)
+        }
       },
       this.workerTurnStopReportDeps
     )

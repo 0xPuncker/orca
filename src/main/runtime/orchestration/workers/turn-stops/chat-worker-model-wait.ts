@@ -71,6 +71,8 @@ type Watch = {
   changed: boolean
   /** Bumped by a journal reset: a read begun before it describes the replaced journal. */
   generation: number
+  /** Disposers for recorded stall entries owned by this watch. */
+  clearStalls: Set<() => void>
   cancelTimer: () => void
   unsubscribe: () => void
 }
@@ -117,6 +119,7 @@ export class ChatWorkerModelWait {
       retried: false,
       changed: false,
       generation: 0,
+      clearStalls: new Set(),
       cancelTimer: () => {},
       unsubscribe: () => {}
     }
@@ -139,9 +142,20 @@ export class ChatWorkerModelWait {
     const watch = this.watches.get(sessionId)
     if (watch) {
       this.watches.delete(sessionId)
+      this.clearWatchStalls(watch)
       watch.cancelTimer()
       watch.unsubscribe()
     }
+  }
+
+  private clearWatchStalls(watch: Watch): void {
+    if (watch.clearStalls.size === 0) {
+      return
+    }
+    for (const clear of watch.clearStalls) {
+      clear()
+    }
+    watch.clearStalls.clear()
   }
 
   /** A watch begun after a finished tool call (an app restart) starts from it: a turn never ends
@@ -176,6 +190,7 @@ export class ChatWorkerModelWait {
       watch.reading.clear()
       watch.activityAt = this.now()
       watch.tool = undefined
+      this.clearWatchStalls(watch)
       return
     }
     for (const itemId of itemIds) {
@@ -183,6 +198,7 @@ export class ChatWorkerModelWait {
         watch.activityAt = this.now()
         watch.lastRetry = undefined
         watch.tool = undefined
+        this.clearWatchStalls(watch)
       } else if (watch.reading.has(itemId)) {
         // A tool streaming its output commits often: one read in flight, then one for the latest.
         watch.reading.set(itemId, true)
@@ -237,6 +253,7 @@ export class ChatWorkerModelWait {
     }
     watch.activityAt = at
     watch.lastRetry = undefined
+    this.clearWatchStalls(watch)
     watch.tool =
       body.kind === 'tool-call' && isRootAgentJournalItem(item) && body.state !== 'running'
         ? { itemId, at }
@@ -283,6 +300,7 @@ export class ChatWorkerModelWait {
       return
     }
     const { tool, activityAt } = watch
+    this.clearWatchStalls(watch)
     this.report(sessionId, {
       kind: 'waiting',
       // A journal id outlives the app: after a restart the same stall is the same mail.
@@ -293,7 +311,10 @@ export class ChatWorkerModelWait {
       stillWaiting: () =>
         this.watches.get(sessionId) === watch &&
         watch.activityAt === activityAt &&
-        watch.paused.size === 0
+        watch.paused.size === 0,
+      onStallRecorded: (clear) => {
+        watch.clearStalls.add(clear)
+      }
     })
     this.arm(sessionId, watch, WORKER_MODEL_WAIT_MS)
   }
