@@ -46,17 +46,19 @@ export abstract class RuntimeTerminalWorkerModelWait extends RuntimePtyExitWorke
         if (!target) {
           return true
         }
+        let existing: ReturnType<typeof readWorkerModelWaitStall>
         if (target.kind === 'local') {
           // Evaluate any recorded stall first so resumed output restarts the silence clock
           // instead of being overwritten as a new silent baseline.
-          const existing = readWorkerModelWaitStall(target.dispatch.id)
-          if (!wait.stillWaiting() || existing) {
+          existing = readWorkerModelWaitStall(target.dispatch.id)
+          if (!wait.stillWaiting()) {
             return true
           }
         }
-        const screen = target.kind === 'local' ? this.readLiveTerminalScreenLines(ptyId) : null
+        const screen =
+          target.kind === 'local' && !existing ? this.readLiveTerminalScreenLines(ptyId) : null
         const stillWaiting =
-          target.kind === 'local' && screen !== null
+          target.kind === 'local' && !existing && screen !== null
             ? this.screenStillSilentPredicate(
                 ptyId,
                 wait,
@@ -101,15 +103,17 @@ export abstract class RuntimeTerminalWorkerModelWait extends RuntimePtyExitWorke
       if (!target) {
         return true
       }
+      let existing: ReturnType<typeof readWorkerModelWaitStall>
       if (target.kind === 'local') {
-        const existing = readWorkerModelWaitStall(target.dispatch.id)
-        if (!wait.stillWaiting() || existing) {
+        existing = readWorkerModelWaitStall(target.dispatch.id)
+        if (!wait.stillWaiting()) {
           return true
         }
       }
-      // Only local targets record in-memory stall status; remote targets skip unused screen work.
+      // Only local targets without a recorded stall build a new screen predicate; existing stalls
+      // still call reportTerminalModelWait so a failed initial mail send can be retried.
       const stillWaiting =
-        target.kind === 'local'
+        target.kind === 'local' && !existing
           ? this.screenStillSilentPredicate(
               ptyId,
               wait,
