@@ -408,7 +408,14 @@ it('skips terminal screen reads when PTY output is unchanged and clears on owner
 it('preserves a Claude stall across pane resize reflow and clears a Codex stall when reply output resumes', async () => {
   db = new OrchestrationDb(':memory:')
   const { dispatchId } = localRoute(db)
-  const screen = ['⏺ Reading the config file carefully', '✻ Zigzagging… (12m 0s)', '❯', FOOTER]
+  const screen = [
+    '⏺ Reading the config file carefully',
+    '✻ Zigzagging… (12m 0s)',
+    '─'.repeat(80),
+    '❯',
+    '─'.repeat(80),
+    FOOTER
+  ]
   let cols = 120
   let rows = 40
   const headlessState = {
@@ -421,10 +428,12 @@ it('preserves a Claude stall across pane resize reflow and clears a Codex stall 
   await observeStalledStretch(watcher, stalledStretch())
   expect(readWorkerModelWaitStall(dispatchId)).toBeDefined()
 
-  // Narrowing the pane hard-wraps an identifier onto two rows without new model output.
+  // Narrowing the pane hard-wraps an identifier and shrinks horizontal composer rules without new output.
   cols = 24
   headlessState.outputSequence = 11
   screen.splice(0, 1, '⏺ Reading the con', 'fig file carefully')
+  screen[3] = '─'.repeat(24)
+  screen[5] = '─'.repeat(24)
   expect(readWorkerModelWaitStall(dispatchId)).toBeDefined()
 
   // Growing the pane taller reveals an older line at the top without new model output.

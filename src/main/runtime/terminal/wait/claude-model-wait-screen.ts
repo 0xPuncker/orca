@@ -14,6 +14,9 @@ const RETRY_COUNTDOWN_RE = /^\s*\u23BF\s.*(?:retrying in \d+|attempt \d+\/\d+)/i
 // Claude does not draw ("✻ Zigzagging… (10m 8s · ↓ 1.2k tokens)").
 const RECEIVED_TOKENS_RE = /\u2193\s*([\d.,]+k?)\s*tokens/u
 
+// Full-width horizontal divider rules (above/below Claude's and Codex's composer) change length on resize.
+const RULE_ONLY_RE = /^\s*[\u2500-\u257F]+\s*$/u
+
 /** The screen without what moves when no reply does; the spinner keeps only its received tokens. */
 export function claudeReplyScreen(lines: readonly string[]): string {
   return lines
@@ -22,7 +25,10 @@ export function claudeReplyScreen(lines: readonly string[]): string {
         const tokens = RECEIVED_TOKENS_RE.exec(line)?.[1]
         return tokens ? [`\u2193 ${tokens}`] : []
       }
-      return FOOTER_RE.test(line) || TOOL_RUNNING_RE.test(line) || RETRY_COUNTDOWN_RE.test(line)
+      return FOOTER_RE.test(line) ||
+        TOOL_RUNNING_RE.test(line) ||
+        RETRY_COUNTDOWN_RE.test(line) ||
+        RULE_ONLY_RE.test(line)
         ? []
         : [line.trimEnd()]
     })
@@ -51,10 +57,10 @@ export function claudeToolRunsOnScreen(lines: readonly string[]): boolean {
 // Codex's TUI spinner/footer rows that tick while waiting on the model.
 const CODEX_STATUS_RE = /^\s*(?:[\u2022\u00B7•]\s*)?(?:Working|Thinking|Waiting)\b.*esc to interrupt|esc to interrupt/iu
 
-/** Codex's visible screen without its ticking spinner/footer rows. */
+/** Codex's visible screen without its ticking spinner/footer/divider rows. */
 export function codexReplyScreen(lines: readonly string[]): string {
   return lines
-    .filter((line) => !CODEX_STATUS_RE.test(line))
+    .filter((line) => !CODEX_STATUS_RE.test(line) && !RULE_ONLY_RE.test(line))
     .map((line) => line.trimEnd())
     .join('\n')
 }
