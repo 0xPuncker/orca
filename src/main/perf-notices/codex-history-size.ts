@@ -1,5 +1,6 @@
 import type { GlobalSettings } from '../../shared/settings/global-settings-types'
 import type { CodexHistoryDiskUsage } from '../../shared/workspace-cleanup/codex-history-disk-usage'
+import { CODEX_HISTORY_NOTICE_BYTES } from '../../shared/diagnostics/perf-notice-signals'
 import {
   getCodexHistoryDiskUsage,
   releaseCodexHistoryDiskUsage
@@ -7,6 +8,10 @@ import {
 
 // The walk's own budget is 60 s plus 30 s of worker slack; past this the notice stops waiting.
 const READ_DEADLINE_MS = 2 * 60_000
+// Why: a large reading no window could show yet serves every window for an hour instead of a new walk.
+const LARGE_READING_REUSE_MS = 60 * 60_000
+
+let largeReading: { usage: CodexHistoryDiskUsage; at: number } | null = null
 
 /** One waiting reader per window; leaving it lets the walk stop once no reader waits. */
 export function codexHistoryNoticeConsumer(windowId: number): string {
@@ -22,6 +27,9 @@ export function readCodexHistoryForNotice(
   settings: Pick<GlobalSettings, 'codexSessionSourceHome'>,
   windowId: number
 ): Promise<CodexHistoryDiskUsage | null> {
+  if (largeReading && Date.now() - largeReading.at < LARGE_READING_REUSE_MS) {
+    return Promise.resolve(largeReading.usage)
+  }
   let timer: ReturnType<typeof setTimeout> | undefined
   const deadline = new Promise<null>((resolve) => {
     timer = setTimeout(() => {
@@ -29,7 +37,13 @@ export function readCodexHistoryForNotice(
       resolve(null)
     }, READ_DEADLINE_MS)
   })
-  const read = getCodexHistoryDiskUsage(settings, codexHistoryNoticeConsumer(windowId)).catch(
+  const read = getCodexHistoryDiskUsage(settings, codexHistoryNoticeConsumer(windowId)).then(
+    (usage) => {
+      if (usage.bytes >= CODEX_HISTORY_NOTICE_BYTES) {
+        largeReading = { usage, at: Date.now() }
+      }
+      return usage
+    },
     () => null
   )
   return Promise.race([read, deadline]).finally(() => clearTimeout(timer))

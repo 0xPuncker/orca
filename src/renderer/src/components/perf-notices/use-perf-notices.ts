@@ -25,9 +25,6 @@ const READ_INTERVAL_MS = 5 * MINUTE
 const QUIET_RETRY_MS = 15_000
 const HIDDEN_TABS_RECHECK_MS = 10 * MINUTE
 const TYPING_QUIET_MS = 5_000
-const CODEX_HISTORY_REUSE_MS = HOUR
-
-let largeCodexHistory: { usage: CodexHistoryDiskUsage; at: number } | null = null
 
 function mayShow(id: PerfNoticeId, now: number): boolean {
   return !isPerfNoticeOff(useAppStore.getState().settings, id) && canShowPerfNotice(id, now)
@@ -83,25 +80,19 @@ async function nextNotice(
     useAppStore.getState().settings?.deleteChatHistoryWithWorkspace !== true &&
     mayShow('codex-history', now)
   ) {
-    // Why: a large reading the user was too busy to see waits for the next chance instead of a new walk.
-    let reading =
-      largeCodexHistory && now - largeCodexHistory.at < CODEX_HISTORY_REUSE_MS
-        ? largeCodexHistory.usage
-        : null
-    if (!reading) {
-      tracking.codexHistoryReading = true
-      try {
-        reading = await window.api.memory.readCodexHistory()
-      } finally {
-        tracking.codexHistoryReading = false
-      }
-      if (!reading || reading.bytes < CODEX_HISTORY_NOTICE_BYTES) {
-        // Why: each reading stats every rollout. A complete one under the threshold rests the notice a
-        // week; a failed or cut-short one proves nothing, so it waits a day before walking again.
-        restPerfNotice('codex-history', Date.now(), reading?.complete === true)
-        return null
-      }
-      largeCodexHistory = { usage: reading, at: Date.now() }
+    // Why: main keeps a large reading for an hour, so a busy user's next chance needs no new walk.
+    tracking.codexHistoryReading = true
+    let reading: CodexHistoryDiskUsage | null = null
+    try {
+      reading = await window.api.memory.readCodexHistory()
+    } finally {
+      tracking.codexHistoryReading = false
+    }
+    if (!reading || reading.bytes < CODEX_HISTORY_NOTICE_BYTES) {
+      // Why: each reading stats every rollout. A complete one under the threshold rests the notice a
+      // week; a failed or cut-short one proves nothing, so it waits a day before walking again.
+      restPerfNotice('codex-history', Date.now(), reading?.complete === true)
+      return null
     }
     if (!blocked()) {
       return { id: 'codex-history', bytes: reading.bytes, complete: reading.complete }
