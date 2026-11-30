@@ -1,9 +1,12 @@
 import type { NativeChatRestartOffer } from './native-chat-restart-host-offer'
 import type { ResumeCandidate } from '../tree/native-chat-resume-on-restart-grouping'
+import { resumeFailureRetryable } from '../failures/native-chat-resume-failure-guidance'
 
-/** The chats a person's resume can name: what the host offers or failed. */
+/** The chats a person's resume can name: what the host offers, and failures a retry could help,
+ *  by the same rule as the toast's Retry and the status bar's. */
 export function resumableRows(offer: NativeChatRestartOffer): ReadonlyMap<string, ResumeCandidate> {
-  return new Map([...offer.candidates, ...offer.failed].map((row) => [row.sessionId, row]))
+  const retryable = offer.failed.filter((failure) => resumeFailureRetryable(failure))
+  return new Map([...offer.candidates, ...retryable].map((row) => [row.sessionId, row]))
 }
 
 /**

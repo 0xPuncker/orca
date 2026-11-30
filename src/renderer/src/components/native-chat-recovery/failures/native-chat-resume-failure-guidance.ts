@@ -28,6 +28,17 @@ export function resumeFailureSelectable(failure: Pick<ResumeFailure, 'retryable'
   return failure.retryable !== false
 }
 
+/** Whether a retry could help. The toast's Retry, the status bar's and admission all use this. */
+export function resumeFailureRetryable(
+  failure: Pick<ResumeFailure, 'outcome' | 'reason' | 'retryable'>
+): boolean {
+  if (!resumeFailureSelectable(failure)) {
+    return false
+  }
+  const guidance = resumeFailureGuidance(failure)
+  return guidance.primary === 'retry' || guidance.secondary === 'retry'
+}
+
 export function resumeFailureGuidance(
   failure: Pick<ResumeFailure, 'outcome' | 'reason' | 'retryable'>,
   t?: Translate

@@ -73,11 +73,13 @@ export function resumeRunNotRepeatable(
   failed: readonly Pick<ResumeFailure, 'sessionId'>[]
 ): ReadonlySet<string> {
   const filed = new Set(failed.map((failure) => failure.sessionId))
-  return new Set(
-    (run?.continued ?? [])
+  return new Set([
+    ...(run?.continued ?? [])
       .filter((entry) => (entry.outcome === 'refused' ? !filed.has(entry.sessionId) : true))
-      .map((entry) => entry.sessionId)
-  )
+      .map((entry) => entry.sessionId),
+    // Earlier runs' successes a retry replaced the run over.
+    ...(run?.resumedBefore ?? []).map((candidate) => candidate.sessionId)
+  ])
 }
 
 export function resumeRunView(

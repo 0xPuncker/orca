@@ -3,6 +3,8 @@
 export function createRestartActionTurn() {
   let begun = 0
   let settled = 0
+  /** A dismissal is in flight: it owns the occurrence alone, so no resume may begin. */
+  let dismissal = false
   let waiters: (() => void)[] = []
   const wakeWaiters = (): void => {
     const woken = waiters
@@ -13,13 +15,17 @@ export function createRestartActionTurn() {
     begun: () => begun,
     settled: () => settled,
     idle: () => begun === settled,
-    /** Starts an action and returns its number. */
-    begin(): number {
+    dismissing: () => dismissal,
+    /** Starts an action and returns its number; `dismissing`: it is a dismissal, begun only idle. */
+    begin(dismissing = false): number {
       begun += 1
+      dismissal = dismissing
       return begun
     },
     /** Settles one action; a disposed occurrence no longer counts it. */
     end(counted: boolean): void {
+      // A dismissal runs alone, so whatever action ends, none is dismissing any more.
+      dismissal = false
       if (counted) {
         settled += 1
       }

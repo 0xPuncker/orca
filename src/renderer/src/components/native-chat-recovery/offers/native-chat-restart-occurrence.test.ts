@@ -17,6 +17,8 @@ const markUnsentTo = new Map<
 >()
 let hostReads = 0
 let hostUnreachable = false
+/** Set to hold host reads until released. */
+let readGate: Promise<void> | null = null
 
 vi.mock('../runs/native-chat-restart-continuation-chunks', async (actual) => ({
   ...(await actual<typeof Chunks>()),
@@ -44,6 +46,7 @@ vi.mock('./native-chat-restart-host-offer', async (actual) => ({
   ...(await actual<typeof HostOffer>()),
   readRestartHostOffer: async () => {
     hostReads += 1
+    await readGate
     return hostUnreachable
       ? { candidates: [], failed: [], available: false }
       : { candidates: offered, failed: hostFailed, available: true }
@@ -105,6 +108,7 @@ beforeEach(() => {
   offered = [chat('a'), chat('b'), chat('failed')]
   hostFailed = []
   hostUnreachable = false
+  readGate = null
   markUnsentTo.clear()
 })
 
@@ -233,13 +237,13 @@ it('re-reads the host after an overlap even when the first re-read is lost', asy
 
   // The obligation outlives the failed read: the next settle at idle reads again and publishes.
   hostUnreachable = false
-  offered = [chat('failed')]
+  offered = [chat('later')]
   const third = store.continueNativeChatRestartOffer(['failed'])
   replyTo.get('failed')!(answered(['failed']))
   await third
   expect(hostReads).toBe(readsBefore + 2)
   expect(store.getNativeChatRestartOffer().candidates.map((row) => row.sessionId)).toEqual([
-    'failed'
+    'later'
   ])
   store.dispose()
 })
@@ -279,6 +283,74 @@ it('never sends again a chat a reply said continued, may have continued, or left
   expect(startRestartContinue(store, ['b'])).toBe('busy')
   expect(startRestartContinue(store, ['failed'])).toBe('busy')
   expect(sent).toEqual([['a', 'b', 'failed']])
+  store.dispose()
+})
+
+it('never offers again a chat that may have continued once a later run replaces its run', async () => {
+  const store = await occurrence()
+  const first = store.continueNativeChatRestartOffer(['a'])
+  replyTo.get('a')!({
+    attempted: ['a'],
+    continued: [{ sessionId: 'a', outcome: 'unknown' }],
+    skipped: new Set()
+  })
+  await first
+  // Another chat's resume replaces the settled run, which forgets a's outcome.
+  const second = store.continueNativeChatRestartOffer(['b'])
+  replyTo.get('b')!(answered(['b']))
+  await second
+  // The host still lists a: it reads as unconfirmed, and Resume never sends it again.
+  await store.readNativeChatRestartOffer()
+  expect(
+    store.getNativeChatRestartOffer().failed.map((row) => [row.sessionId, row.outcome])
+  ).toEqual([['a', 'unconfirmed']])
+  expect(startRestartContinue(store, ['a'])).toBe('busy')
+  expect(sent).toEqual([['a'], ['b']])
+  store.dispose()
+})
+
+it('never offers again a chat that continued once its summary is closed', async () => {
+  const store = await occurrence()
+  const first = store.continueNativeChatRestartOffer(['a'])
+  replyTo.get('a')!(answered(['a']))
+  await first
+  store.markFinishedNativeChatRestartRunShown(store.getNativeChatRestartRun()!)
+  store.releaseFinishedNativeChatRestartRun()
+  expect(store.getNativeChatRestartRun()).toBeNull()
+  // A host that still lists a (its record not yet retired) must not get it back as an offer.
+  await store.readNativeChatRestartOffer()
+  expect(store.getNativeChatRestartOffer().candidates.map((row) => row.sessionId)).toEqual([
+    'b',
+    'failed'
+  ])
+  expect(startRestartContinue(store, ['a'])).toBe('busy')
+  expect(sent).toEqual([['a']])
+  store.dispose()
+})
+
+it('leaves a report closed during the closing re-read closed', async () => {
+  const {
+    consumeNativeChatResumeOnRestartDialogRequest,
+    getNativeChatResumeOnRestartDialogRequest
+  } = await import('../dialogs/native-chat-resume-on-restart-dialog')
+  const store = await occurrence()
+  const first = store.continueNativeChatRestartOffer(['a'])
+  const second = store.continueNativeChatRestartOffer(['b'])
+  replyTo.get('b')!(answered(['b']))
+  await second
+  let release: () => void = () => {}
+  readGate = new Promise((resolve) => {
+    release = resolve
+  })
+  replyTo.get('a')!(answered(['a']))
+  await vi.waitFor(() => expect(store.getNativeChatRestartRun()?.inFlight).toBe(false))
+  // The person views and closes the finished report while the re-read is out.
+  store.markFinishedNativeChatRestartRunShown(store.getNativeChatRestartRun()!)
+  store.releaseFinishedNativeChatRestartRun()
+  consumeNativeChatResumeOnRestartDialogRequest('local')
+  release()
+  await first
+  expect(getNativeChatResumeOnRestartDialogRequest('local')).toBe(false)
   store.dispose()
 })
 

@@ -1,8 +1,5 @@
 import type { ResumeCandidate, ResumeFailure } from '../tree/native-chat-resume-on-restart-grouping'
-import {
-  resumeFailureGuidance,
-  resumeFailureSelectable
-} from '../failures/native-chat-resume-failure-guidance'
+import { resumeFailureRetryable } from '../failures/native-chat-resume-failure-guidance'
 import type { ResumeRun, ResumeRunStarter } from '../runs/native-chat-resume-run'
 import { resumeRunRefused, resumeRunView } from '../runs/native-chat-resume-run-view'
 
@@ -50,14 +47,7 @@ const ORDER: Record<ResumeToastRowState, number> = {
 
 /** A failure a retry cannot fix stays out of Resume; resuming it would only fail again. */
 function resumableByDefault(failure: ResumeFailure | undefined): boolean {
-  if (!failure) {
-    return true
-  }
-  if (!resumeFailureSelectable(failure)) {
-    return false
-  }
-  const guidance = resumeFailureGuidance(failure)
-  return guidance.primary === 'retry' || guidance.secondary === 'retry'
+  return !failure || resumeFailureRetryable(failure)
 }
 
 /** "Resumed" only for a chat the host confirmed continued; anything unproven needs the person. */

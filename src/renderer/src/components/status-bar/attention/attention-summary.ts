@@ -4,10 +4,7 @@ import {
   resumeRunPendingIds,
   type ResumeRun
 } from '../../native-chat-recovery/runs/native-chat-resume-run'
-import {
-  resumeFailureGuidance,
-  resumeFailureSelectable
-} from '../../native-chat-recovery/failures/native-chat-resume-failure-guidance'
+import { resumeFailureRetryable } from '../../native-chat-recovery/failures/native-chat-resume-failure-guidance'
 import {
   resumeRunFailures,
   resumeRunNotRepeatable,
@@ -37,14 +34,6 @@ export const EMPTY_RESUME_HOST: ResumeHostSummary = {
   retryIds: [],
   unconfirmed: false,
   resumed: 0
-}
-
-function retryableFailure(failure: Parameters<typeof resumeFailureGuidance>[0]): boolean {
-  if (!resumeFailureSelectable(failure)) {
-    return false
-  }
-  const guidance = resumeFailureGuidance(failure)
-  return guidance.primary === 'retry' || guidance.secondary === 'retry'
 }
 
 export function resumeHostHasItems(summary: ResumeHostSummary): boolean {
@@ -94,7 +83,7 @@ export function summarizeResumeHost(
     running: running ? { done: view?.counts.done ?? 0, total: view?.counts.total ?? 0 } : null,
     failureIds: waiting.map((failure) => failure.sessionId),
     // Same rule as the resume toast's Retry, so the pill never retries what the toast wouldn't.
-    retryIds: waiting.filter(retryableFailure).map((failure) => failure.sessionId),
+    retryIds: waiting.filter(resumeFailureRetryable).map((failure) => failure.sessionId),
     unconfirmed: waiting.some((failure) => failure.outcome === 'unconfirmed'),
     resumed
   }

@@ -50,13 +50,13 @@ export function createNativeChatRestartOccurrence(
   let live = true
   const current = () => live
   let createdHere: Set<string> | null = null
-  const { forgetUnsentResumes, markUnsentResumes, withUnsentResumes } = createUnsentResumes()
+  const unsent = createUnsentResumes()
+  const { forgetUnsentResumes, markUnsentResumes, withUnsentResumes } = unsent
   let offer: NativeChatRestartOffer = EMPTY
   /** Continue and dismiss calls, begun and settled; resumes of different chats overlap. Each ends by
    *  publishing the host's answer, which a re-read that raced it must neither pre-empt nor undo. */
   const turn = createRestartActionTurn()
   const answerScope = createRestartAnswerScope()
-  let dismissing = false // No resume begins while a dismissal is in flight.
   let readSequence = 0
   /** Memory-only history: retires after viewing and closing its finished summary, or on replacement. */
   let run: ResumeRun | null = null
@@ -219,7 +219,7 @@ export function createNativeChatRestartOccurrence(
       ? [...new Set(sessionIds)]
       : unsentResumeIds(run, sessionIds).filter((id) => rows.has(id) && !notRepeatable.has(id))
     // A dismissal owns the occurrence alone: it may delete the offers this would resume.
-    if (!current() || requested.length === 0 || dismissing) {
+    if (!current() || requested.length === 0 || turn.dismissing()) {
       return
     }
     answerScope.began(!turn.idle())
@@ -257,6 +257,10 @@ export function createNativeChatRestartOccurrence(
         const { attempted, skipped, continued } = outcomes
         setRun(settleResumeRunAction(run, selection, new Set(attempted), skipped, continued))
       }
+      // Outlives the run: a chat that continued, or may have, is never offered again.
+      if (current() && unsent.markSettledResumes(outcomes.continued, Date.now())) {
+        publishAnswer(answerScope.hostAnswer() ?? offer)
+      }
       if (!current() || !run?.inFlight) {
         runStatus.release()
       }
@@ -267,7 +271,7 @@ export function createNativeChatRestartOccurrence(
     await reconcile
     // The toast reports the settled result, even after it was closed mid-run; an interim settle
     // while other chats still resume leaves a closed toast closed.
-    if (current() && !run?.inFlight) {
+    if (current() && run !== null && !run.inFlight) {
       requestNativeChatResumeOnRestartDialog()
     }
   }
@@ -291,8 +295,7 @@ export function createNativeChatRestartOccurrence(
     if (!turn.idle()) {
       return
     }
-    turn.begin()
-    dismissing = true
+    turn.begin(true)
     try {
       const result = await dismissRestartHostOffer(target, sessionIds)
       if (!current()) {
@@ -315,7 +318,6 @@ export function createNativeChatRestartOccurrence(
         await refreshNativeChatRestartOffer()
       }
     } finally {
-      dismissing = false
       turn.end(current())
     }
   }
