@@ -1,5 +1,6 @@
 import type { BrowserExtensionsBannerAssignmentReply } from '../../../shared/browser/extensions/browser-extensions-banner'
 import type { ResourceViewAdmission } from '../../../shared/diagnostics/resource-view-admission'
+import type { CodexHistoryDiskUsage } from '../../../shared/workspace-cleanup/codex-history-disk-usage'
 import type { PerfNoticeSignals } from '../../../shared/diagnostics/perf-notice-signals'
 import type { TelemetryConsentState } from '../../../shared/telemetry/telemetry-consent-types'
 import type { MemorySnapshot, StatsSummary } from '../../../shared/diagnostics/process-stats-types'
@@ -36,7 +37,10 @@ export type DiagnosticsUploadPayload =
 export type MemoryApi = {
   getSnapshot: (admission?: ResourceViewAdmission) => Promise<MemorySnapshot>
   readPerfNoticeSignals: () => Promise<PerfNoticeSignals | null>
-  readCodexHistoryBytes: () => Promise<number>
+  /** Null when unknown: failed, interrupted or past its deadline. */
+  readCodexHistory: () => Promise<CodexHistoryDiskUsage | null>
+  /** This window stopped waiting for its reading. */
+  releaseCodexHistory: () => Promise<void>
   countHiddenBrowserPages: (hiddenForMs: number) => Promise<number>
   resourceWindowVisible: () => Promise<boolean>
   onResourceWindowVisibility: (callback: (visible: boolean) => void) => () => void

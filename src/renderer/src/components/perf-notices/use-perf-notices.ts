@@ -16,6 +16,7 @@ import {
   isDiskAlmostFull
 } from '../../../../shared/diagnostics/perf-notice-signals'
 import { HIDDEN_TAB_MIN } from './perf-notice-rules'
+import type { CodexHistoryDiskUsage } from '../../../../shared/workspace-cleanup/codex-history-disk-usage'
 import { memorySaverHours, showPerfNotice, type PerfNotice } from './perf-notice-toast'
 
 const MINUTE = 60_000
@@ -24,6 +25,9 @@ const READ_INTERVAL_MS = 5 * MINUTE
 const QUIET_RETRY_MS = 15_000
 const HIDDEN_TABS_RECHECK_MS = 10 * MINUTE
 const TYPING_QUIET_MS = 5_000
+const CODEX_HISTORY_REUSE_MS = HOUR
+
+let largeCodexHistory: { usage: CodexHistoryDiskUsage; at: number } | null = null
 
 function mayShow(id: PerfNoticeId, now: number): boolean {
   return !isPerfNoticeOff(useAppStore.getState().settings, id) && canShowPerfNotice(id, now)
@@ -48,7 +52,7 @@ type Gate = () => boolean
 async function nextNotice(
   now: number,
   blocked: Gate,
-  tracking: { hiddenTabsCheckedAt: number }
+  tracking: { hiddenTabsCheckedAt: number; codexHistoryReading: boolean }
 ): Promise<PerfNotice | null> {
   // Why: a notice that can't show (off, snoozed, capped) never pays for its reading.
   if (mayShow('disk-almost-full', now)) {
@@ -75,16 +79,35 @@ async function nextNotice(
       return { id: 'hidden-browser-tabs', count, hours }
     }
   }
-  // Why: each reading stats every rollout, so one below the threshold rests the notice a week.
   if (
     useAppStore.getState().settings?.deleteChatHistoryWithWorkspace !== true &&
     mayShow('codex-history', now)
   ) {
-    const bytes = await window.api.memory.readCodexHistoryBytes()
-    if (bytes < CODEX_HISTORY_NOTICE_BYTES) {
-      restPerfNotice('codex-history', Date.now())
-    } else if (!blocked()) {
-      return { id: 'codex-history', bytes }
+    // Why: a large reading the user was too busy to see waits for the next chance instead of a new walk.
+    let reading =
+      largeCodexHistory && now - largeCodexHistory.at < CODEX_HISTORY_REUSE_MS
+        ? largeCodexHistory.usage
+        : null
+    if (!reading) {
+      tracking.codexHistoryReading = true
+      try {
+        reading = await window.api.memory.readCodexHistory()
+      } finally {
+        tracking.codexHistoryReading = false
+      }
+      // Unknown (failed or interrupted) retries at the next interval.
+      if (!reading) {
+        return null
+      }
+      if (reading.bytes < CODEX_HISTORY_NOTICE_BYTES) {
+        // Why: each reading stats every rollout, so one below the threshold rests the notice a week.
+        restPerfNotice('codex-history', Date.now())
+        return null
+      }
+      largeCodexHistory = { usage: reading, at: Date.now() }
+    }
+    if (!blocked()) {
+      return { id: 'codex-history', bytes: reading.bytes, complete: reading.complete }
     }
   }
   return null
@@ -93,7 +116,7 @@ async function nextNotice(
 /** One read at a time, only while this window is focused and the user is present (shared presence
  *  tracker); input or focus restarts it after the user comes back. */
 function startPerfNoticeLoop(): () => void {
-  const tracking = { hiddenTabsCheckedAt: 0 }
+  const tracking = { hiddenTabsCheckedAt: 0, codexHistoryReading: false }
   let timer: ReturnType<typeof setTimeout> | null = null
   let reading = false
   let disposed = false
@@ -106,6 +129,10 @@ function startPerfNoticeLoop(): () => void {
   const isIdle = (): boolean => disposed || !document.hasFocus() || !isPresenceConfirmed()
   const blocked: Gate = () => isIdle() || isQuietTime()
   const clear = (): void => {
+    // Why: a window that stops watching leaves the history walk, which stops once no reader waits.
+    if (tracking.codexHistoryReading) {
+      void window.api.memory.releaseCodexHistory()
+    }
     if (timer !== null) {
       clearTimeout(timer)
       timer = null

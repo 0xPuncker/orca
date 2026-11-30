@@ -14,15 +14,18 @@ export function requestDeleteAgentHistoryTurnOn(): void {
   }
 }
 
-/** True once per request: the first reader takes it. */
-export function takeDeleteAgentHistoryTurnOn(): boolean {
-  const taken = pending && Date.now() - requestedAt < REQUEST_TTL_MS
-  pending = false
-  return taken
+/** The dialog answered the request (either way). */
+export function clearDeleteAgentHistoryTurnOn(): void {
+  if (pending) {
+    pending = false
+    for (const listener of listeners) {
+      listener()
+    }
+  }
 }
 
 export function isDeleteAgentHistoryTurnOnPending(): boolean {
-  return pending
+  return pending && Date.now() - requestedAt < REQUEST_TTL_MS
 }
 
 export function subscribeDeleteAgentHistoryTurnOn(listener: () => void): () => void {

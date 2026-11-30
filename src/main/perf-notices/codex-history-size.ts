@@ -1,4 +1,5 @@
 import type { GlobalSettings } from '../../shared/settings/global-settings-types'
+import type { CodexHistoryDiskUsage } from '../../shared/workspace-cleanup/codex-history-disk-usage'
 import {
   getCodexHistoryDiskUsage,
   releaseCodexHistoryDiskUsage
@@ -7,24 +8,29 @@ import {
 // The walk's own budget is 60 s plus 30 s of worker slack; past this the notice stops waiting.
 const READ_DEADLINE_MS = 2 * 60_000
 
-let nextReader = 0
+/** One waiting reader per window; leaving it lets the walk stop once no reader waits. */
+export function codexHistoryNoticeConsumer(windowId: number): string {
+  return `perf-notice-window-${windowId}`
+}
 
-/** Bytes of this host's Codex chat history from the settings row's off-main stat walk; 0 when
- *  unknown. A reading that outlives its deadline leaves the walk, which stops once no reader waits. */
-export function readCodexHistoryBytes(
-  settings: Pick<GlobalSettings, 'codexSessionSourceHome'>
-): Promise<number> {
-  const consumer = `perf-notice-${nextReader++}`
+export function releaseCodexHistoryNoticeReading(windowId: number): void {
+  releaseCodexHistoryDiskUsage(codexHistoryNoticeConsumer(windowId))
+}
+
+/** This host's Codex chat history from the settings row's off-main stat walk; null when unknown. */
+export function readCodexHistoryForNotice(
+  settings: Pick<GlobalSettings, 'codexSessionSourceHome'>,
+  windowId: number
+): Promise<CodexHistoryDiskUsage | null> {
   let timer: ReturnType<typeof setTimeout> | undefined
-  const deadline = new Promise<number>((resolve) => {
+  const deadline = new Promise<null>((resolve) => {
     timer = setTimeout(() => {
-      releaseCodexHistoryDiskUsage(consumer)
-      resolve(0)
+      releaseCodexHistoryNoticeReading(windowId)
+      resolve(null)
     }, READ_DEADLINE_MS)
   })
-  const read = getCodexHistoryDiskUsage(settings, consumer).then(
-    (usage) => usage.bytes,
-    () => 0
+  const read = getCodexHistoryDiskUsage(settings, codexHistoryNoticeConsumer(windowId)).catch(
+    () => null
   )
   return Promise.race([read, deadline]).finally(() => clearTimeout(timer))
 }

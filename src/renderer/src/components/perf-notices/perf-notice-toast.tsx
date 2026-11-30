@@ -13,7 +13,7 @@ import { recordPerfNoticeShown, snoozePerfNotice } from './perf-notice-ledger'
 export type PerfNotice =
   | { id: 'hidden-browser-tabs'; count: number; hours: number }
   | { id: 'disk-almost-full' }
-  | { id: 'codex-history'; bytes: number }
+  | { id: 'codex-history'; bytes: number; complete: boolean }
 
 type Copy = {
   title: string
@@ -96,7 +96,8 @@ function copyFor(notice: PerfNotice): Copy {
         description: translate(
           'perfNotices.codexHistory.description',
           'Codex chat history uses {{size}}. Turn on "Delete agent history when a workspace is deleted" to free it as you remove workspaces.',
-          { size: formatBytes(notice.bytes) }
+          // Why: a walk cut short by its budget counted at least this much, as the settings badge shows.
+          { size: `${formatBytes(notice.bytes)}${notice.complete ? '' : '+'}` }
         ),
         action: {
           label: translate('perfNotices.codexHistory.turnOn', 'Turn on'),

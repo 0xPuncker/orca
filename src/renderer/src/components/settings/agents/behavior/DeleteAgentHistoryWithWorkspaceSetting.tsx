@@ -1,4 +1,4 @@
-import { useEffect, useState, useSyncExternalStore } from 'react'
+import { useState, useSyncExternalStore } from 'react'
 import { useTranslate } from '@/i18n/use-translate'
 import { useAppStore } from '@/store'
 import { useAppStateValue } from '@/store/retained-views/app-state-view'
@@ -23,9 +23,9 @@ import { getDeleteAgentHistorySearchEntry } from './delete-agent-history-search'
 import { useCodexHistoryDiskUsage } from './use-codex-history-disk-usage'
 import { matchesSettingsSearch } from '../../search/settings-search'
 import {
+  clearDeleteAgentHistoryTurnOn,
   isDeleteAgentHistoryTurnOnPending,
-  subscribeDeleteAgentHistoryTurnOn,
-  takeDeleteAgentHistoryTurnOn
+  subscribeDeleteAgentHistoryTurnOn
 } from './delete-agent-history-turn-on-request'
 
 /** The host that owns the workspaces deletes their chat history, so the switch reads and writes that host. */
@@ -57,22 +57,17 @@ export function DeleteAgentHistoryWithWorkspaceSetting({
   const diskUsage = useCodexHistoryDiskUsage(hostScope.target, matchesSettingsSearch(query, search))
   const [confirming, setConfirming] = useState(false)
   const enabled = setting.state === 'ready' && setting.value
-  const turnOnRequested = useSyncExternalStore(
-    subscribeDeleteAgentHistoryTurnOn,
-    isDeleteAgentHistoryTurnOnPending
-  )
   // Why: the notice's Turn on lands here so this machine's switch asks first, as a click on it does.
-  useEffect(() => {
-    if (
-      turnOnRequested &&
-      hostScope.target.kind === 'local' &&
-      setting.state === 'ready' &&
-      takeDeleteAgentHistoryTurnOn() &&
-      !setting.value
-    ) {
-      setConfirming(true)
-    }
-  }, [turnOnRequested, hostScope.target.kind, setting])
+  const turnOnRequested =
+    useSyncExternalStore(subscribeDeleteAgentHistoryTurnOn, isDeleteAgentHistoryTurnOnPending) &&
+    hostScope.target.kind === 'local' &&
+    setting.state === 'ready' &&
+    !setting.value
+  const dialogOpen = confirming || turnOnRequested
+  const closeDialog = (): void => {
+    setConfirming(false)
+    clearDeleteAgentHistoryTurnOn()
+  }
   const historySize =
     diskUsage && diskUsage.rollouts > 0 && setting.state !== 'unsupported'
       ? formatBytes(diskUsage.bytes)
@@ -146,7 +141,10 @@ export function DeleteAgentHistoryWithWorkspaceSetting({
           ariaLabel={search.title}
         />
       </SearchableSetting>
-      <Dialog open={confirming} onOpenChange={setConfirming}>
+      <Dialog
+        open={dialogOpen}
+        onOpenChange={(open) => (open ? setConfirming(true) : closeDialog())}
+      >
         <DialogContent surface="security">
           <DialogHeader>
             <DialogTitle>
@@ -163,13 +161,13 @@ export function DeleteAgentHistoryWithWorkspaceSetting({
             </DialogDescription>
           </DialogHeader>
           <DialogFooter>
-            <Button variant="ghost" onClick={() => setConfirming(false)}>
+            <Button variant="ghost" onClick={closeDialog}>
               {t('components.settings.agents.deleteHistoryWithWorkspace.cancel', 'Cancel')}
             </Button>
             <Button
               variant="destructive"
               onClick={() => {
-                setConfirming(false)
+                closeDialog()
                 void update(true)
               }}
             >
