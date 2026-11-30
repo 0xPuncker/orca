@@ -38,7 +38,7 @@ function stillApplies(notice: PerfNotice): boolean {
     case 'hidden-browser-tabs':
       return settings?.browserGuestWorktreeRetentionBudget === false
     case 'codex-history':
-      return settings?.deleteChatHistoryWithWorkspace !== true
+      return settings?.deleteAgentTranscriptsWithWorkspace !== true
     case 'disk-almost-full':
       return true
   }
@@ -81,7 +81,7 @@ async function nextNotice(
   // budget can't bound it; the setting stays in Settings, but nothing walks history unasked.
   if (
     !isWindowsDesktopClient() &&
-    useAppStore.getState().settings?.deleteChatHistoryWithWorkspace !== true &&
+    useAppStore.getState().settings?.deleteAgentTranscriptsWithWorkspace !== true &&
     mayShow('codex-history', now)
   ) {
     // Why: main keeps a large reading for an hour, so a busy user's next chance needs no new walk.
