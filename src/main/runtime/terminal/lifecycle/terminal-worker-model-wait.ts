@@ -15,7 +15,10 @@ import {
   WORKER_MODEL_WAIT_MS
 } from '../../orchestration/workers/turn-stops/worker-model-wait-report'
 import { readWorkerModelWaitStall } from '../../orchestration/workers/turn-stops/worker-model-wait-stalls'
-import type { WorkerTurnStopDispatch } from '../../orchestration/workers/turn-stops/worker-turn-stop-report'
+import {
+  workerTurnStopDispatchId,
+  type WorkerTurnStopDispatch
+} from '../../orchestration/workers/turn-stops/worker-turn-stop-report'
 
 // Claude draws a streaming reply a line at a time: a slow stream (rig: about 3 tokens a second)
 // drew no new line within 4 s, so the second look waits long enough for one.
@@ -46,19 +49,16 @@ export abstract class RuntimeTerminalWorkerModelWait extends RuntimePtyExitWorke
         if (!target) {
           return true
         }
-        let existing: ReturnType<typeof readWorkerModelWaitStall>
-        if (target.kind === 'local') {
-          // Evaluate any recorded stall first so resumed output restarts the silence clock
-          // instead of being overwritten as a new silent baseline.
-          existing = readWorkerModelWaitStall(target.dispatch.id)
-          if (!wait.stillWaiting()) {
-            return true
-          }
+        const dispatchId = workerTurnStopDispatchId(target)
+        // Evaluate any recorded stall first so resumed output restarts the silence clock
+        // instead of being overwritten as a new silent baseline.
+        const existing = readWorkerModelWaitStall(dispatchId)
+        if (!wait.stillWaiting()) {
+          return true
         }
-        const screen =
-          target.kind === 'local' && !existing ? this.readLiveTerminalScreenLines(ptyId) : null
+        const screen = !existing ? this.readLiveTerminalScreenLines(ptyId) : null
         const stillWaiting =
-          target.kind === 'local' && !existing && screen !== null
+          !existing && screen !== null
             ? this.screenStillSilentPredicate(
                 ptyId,
                 wait,
@@ -103,25 +103,22 @@ export abstract class RuntimeTerminalWorkerModelWait extends RuntimePtyExitWorke
       if (!target) {
         return true
       }
-      let existing: ReturnType<typeof readWorkerModelWaitStall>
-      if (target.kind === 'local') {
-        existing = readWorkerModelWaitStall(target.dispatch.id)
-        if (!wait.stillWaiting()) {
-          return true
-        }
+      const dispatchId = workerTurnStopDispatchId(target)
+      const existing = readWorkerModelWaitStall(dispatchId)
+      if (!wait.stillWaiting()) {
+        return true
       }
-      // Only local targets without a recorded stall build a new screen predicate; existing stalls
+      // Build a new screen predicate only when no stall is already recorded; existing stalls
       // still call reportTerminalModelWait so a failed initial mail send can be retried.
-      const stillWaiting =
-        target.kind === 'local' && !existing
-          ? this.screenStillSilentPredicate(
-              ptyId,
-              wait,
-              claudeReplyScreen,
-              claudeReplyScreen(after),
-              afterRev
-            )
-          : undefined
+      const stillWaiting = !existing
+        ? this.screenStillSilentPredicate(
+            ptyId,
+            wait,
+            claudeReplyScreen,
+            claudeReplyScreen(after),
+            afterRev
+          )
+        : undefined
       this.reportTerminalModelWait(handle, target, wait, toolReturnedAt, stillWaiting)
     }
     return true
