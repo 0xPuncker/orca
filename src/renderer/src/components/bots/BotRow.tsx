@@ -8,6 +8,7 @@ import { useBotUpNextUnseen } from '@/lib/bot-up-next-unseen'
 import { cn } from '@/lib/class-names'
 import { getWorktreeStatusLabel } from '@/lib/workspace/activity/worktree-status'
 import type { Bot } from '../../../../shared/bot-types'
+import { botLookAround } from '../../../../shared/bots/bot-look-around'
 import type { FolderWorkspace } from '../../../../shared/folder-workspaces/folder-workspace-types'
 import { botErrorMessage } from './bot-presentation'
 import {
@@ -26,6 +27,8 @@ import { BotUpNextCount } from './BotUpNextCount'
 import { revealBotUpNext } from './bot-up-next-reveal'
 import { setBotPurpose } from './bot-purpose-cache'
 import { botSidebarEntryKey } from './bot-sidebar-entry-keys'
+import { BotLookNeedsYouBadge } from './BotHoverLookLine'
+import { useLookAroundFailing } from './use-look-around-status'
 
 type BotRowFold = {
   folded: boolean
@@ -63,6 +66,8 @@ export function BotRow({
   const { workspaceId, status, hostLabel, offline, description, line, limit, now } = details
   const isUnread = home.isUnread && !offline
   const upNextNew = useBotUpNextUnseen(bot)
+  // Only once Look around turned itself off: a streak of failures shows in the hover card, not here.
+  const lookNeedsYou = useLookAroundFailing(offline ? null : bot) > 0 && !botLookAround(bot).on
   const age = offline ? null : botRowLineAge(line, now)
   const hostPill = hostLabel ? <BotRowHostIcon label={hostLabel} /> : null
   // The Bots search matches purposes from what each listed row shows; it never reads SOUL.md.
@@ -106,7 +111,7 @@ export function BotRow({
       age={age}
       line={
         // Time by the name, Up next count under it; both end where the fold strip starts.
-        line || description || fold || upNextNew > 0 || hostPill || offline ? (
+        line || description || fold || upNextNew > 0 || lookNeedsYou || hostPill || offline ? (
           <BotRowLineView
             line={line}
             fallback={description}
@@ -115,16 +120,19 @@ export function BotRow({
             disconnected={offline}
             leading={hostPill}
             trailing={
-              upNextNew > 0 && !offline ? (
-                <BotUpNextCount
-                  count={upNextNew}
-                  onReveal={() => {
-                    if (openBotFromSidebar(bot, onOpen)) {
-                      revealBotUpNext(bot.id)
-                    }
-                  }}
-                />
-              ) : null
+              <>
+                {upNextNew > 0 && !offline ? (
+                  <BotUpNextCount
+                    count={upNextNew}
+                    onReveal={() => {
+                      if (openBotFromSidebar(bot, onOpen)) {
+                        revealBotUpNext(bot.id)
+                      }
+                    }}
+                  />
+                ) : null}
+                {lookNeedsYou ? <BotLookNeedsYouBadge bot={bot} /> : null}
+              </>
             }
           />
         ) : null

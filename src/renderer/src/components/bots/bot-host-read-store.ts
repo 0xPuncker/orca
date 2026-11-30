@@ -1,6 +1,7 @@
 // One host read about a bot (its Activity, its chats tree, its Items), shared by every surface showing
 // that bot: one read at a time per bot, asks during it shared by one more after it.
 import { botRefKey, type BotRef } from '@/lib/bot-hosts'
+import { hasRuntimeRpcErrorCode } from '../../../../shared/remote-runtime/rpc/runtime-rpc-error-code'
 import { reuseEqualJson } from '../../../../shared/reuse-equal-json'
 import type { BotChangeKind, BotChangeScope } from '../../../../shared/bots/bot-change-scope'
 import { BotReadMoreFailed } from '../../../../shared/bots/bot-read-more-failed'
@@ -26,6 +27,8 @@ type BotReadEntry<T> = {
   value: T | null
   /** The last read failed. */
   failure: 'failed' | null
+  /** The latest read's error, null once a read lands. */
+  error: unknown
   listeners: Set<() => void>
   /** Only the latest read lands, so an older one finishing late cannot overwrite it. */
   latest: number
@@ -72,6 +75,8 @@ export type BotHostRead<T> = {
   refreshFailed: (key: string) => boolean
   /** A read of the bot landed since its surfaces opened it (a kept value alone doesn't count). */
   landed: (key: string) => boolean
+  /** The latest read's error (an older host's method_not_found, say); null once a read lands. */
+  errorSnapshot: (key: string) => unknown
 }
 
 export type BotHostReadState = 'loading' | 'ready' | 'failed'
@@ -104,6 +109,7 @@ export function createBotHostRead<T>(
         bot: ref,
         value: lastValues.get(key) ?? null,
         failure: null,
+        error: null,
         listeners: new Set(),
         latest: 0,
         scheduled: false,
@@ -193,7 +199,9 @@ export function createBotHostRead<T>(
             live() ? reuseEqualJson(previous, pick(result, authority)) : previous
           )
       if (live()) {
-        const changed = land(value)
+        const hadError = entry.error !== null
+        entry.error = null
+        const changed = land(value) || hadError
         landed = value
         settle(value !== null ? { ok: true, value } : { ok: false })
         if (changed) {
@@ -201,8 +209,22 @@ export function createBotHostRead<T>(
         }
       }
     } catch (error) {
-      console.error(failure, error)
+      // An older host lacks the method on every change notice; its surface falls back quietly. One
+      // that answered before and now lacks it (the host went back to an older Orca) drops that
+      // answer, so nothing keeps acting on what it no longer has. Other failures keep the last read.
+      const unsupported = hasRuntimeRpcErrorCode(error, 'method_not_found')
+      if (!unsupported) {
+        console.error(failure, error)
+      }
       let changed = false
+      if (live()) {
+        entry.error = error
+        changed = true
+        if (unsupported) {
+          entry.value = null
+          lastValues.delete(key)
+        }
+      }
       // What a read with a failed Show more read stands; that ask fails (its caller says so).
       if (error instanceof BotReadMoreFailed && live()) {
         changed = land(error.landed)
@@ -348,6 +370,7 @@ export function createBotHostRead<T>(
       return entry.value ? 'ready' : (entry.failure ?? 'loading')
     },
     landed: (key) => entries.get(key)?.landed ?? false,
+    errorSnapshot: (key) => entries.get(key)?.error ?? null,
     refreshFailed: (key) => {
       const entry = entries.get(key)
       return Boolean(entry?.value) && entry?.failure === 'failed'
