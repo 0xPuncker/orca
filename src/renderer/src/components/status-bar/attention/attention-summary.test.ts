@@ -95,6 +95,24 @@ describe('summarizeResumeHost while overlapping resumes run', () => {
   })
 })
 
+describe('summarizeResumeHost after a refusal with no failure on file', () => {
+  it('never offers Resume for a chat the toast shows open only', () => {
+    const run = settleResumeRunAction(
+      nextResumeRun(null, [chat('refused'), chat('other')], 1, 'user'),
+      new Set(['refused', 'other']),
+      new Set(['refused']),
+      new Set(),
+      [{ sessionId: 'refused', outcome: 'refused' }]
+    )
+    // The host still offers it: without the shared rule, the pill would send it again.
+    const summary = summarizeResumeHost(
+      { candidates: [chat('refused'), chat('other')], failed: [] },
+      run
+    )
+    expect(summary.pendingIds).toEqual(['other'])
+  })
+})
+
 describe('summarizeAttention', () => {
   it('adds agents to resume across every computer into one count', () => {
     const result = summarizeAttention(

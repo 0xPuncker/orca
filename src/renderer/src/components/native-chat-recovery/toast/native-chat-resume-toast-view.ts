@@ -4,7 +4,7 @@ import {
   resumeFailureSelectable
 } from '../failures/native-chat-resume-failure-guidance'
 import type { ResumeRun, ResumeRunStarter } from '../runs/native-chat-resume-run'
-import { resumeRunView } from '../runs/native-chat-resume-run-view'
+import { resumeRunRefused, resumeRunView } from '../runs/native-chat-resume-run-view'
 
 export type ResumeToastRowState = 'stopped' | 'resuming' | 'resumed' | 'needs-you'
 
@@ -71,7 +71,7 @@ export function resumeToastView(
   const view = run ? resumeRunView(run, listed, failureFor, 'all') : null
   const phase = run === null ? 'offer' : run.inFlight ? 'resuming' : 'finished'
   // One pass over the run, so a large settled run stays linear.
-  const refused = refusedWithoutRecord(run)
+  const refused = resumeRunRefused(run)
   const rows = (view?.rows ?? listed).map((candidate): ResumeToastRow => {
     const failure = failureFor(candidate.sessionId)
     if (!failure && refused.has(candidate.sessionId)) {
@@ -143,21 +143,6 @@ export function resumeToastView(
     startedBy: run?.startedBy ?? null
   }
 }
-
-/** Refusals already answered (all of them once the run settles); the run view drops those the host
- *  filed no failure for. */
-function refusedWithoutRecord(run: ResumeRun | null): ReadonlySet<string> {
-  if (!run?.continued) {
-    return NO_REFUSALS
-  }
-  return new Set(
-    (run.continued ?? [])
-      .filter((entry) => entry.outcome === 'refused')
-      .map((entry) => entry.sessionId)
-  )
-}
-
-const NO_REFUSALS: ReadonlySet<string> = new Set()
 
 function notIn(candidates: readonly ResumeCandidate[]) {
   const ids = new Set(candidates.map((candidate) => candidate.sessionId))

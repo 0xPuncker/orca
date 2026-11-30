@@ -1,36 +1,39 @@
 import type { NativeChatRestartOffer } from './native-chat-restart-host-offer'
 import type { ResumeCandidate } from '../tree/native-chat-resume-on-restart-grouping'
-import type { ResumeRun } from '../runs/native-chat-resume-run'
 
-/** The chats a resume can name and track: what the host offers or failed, and what the run holds. */
-export function resumableRows(
-  offer: NativeChatRestartOffer,
-  run: ResumeRun | null
-): ReadonlyMap<string, ResumeCandidate> {
-  const held = run?.entries.map((entry) => entry.candidate) ?? []
-  return new Map([...held, ...offer.candidates, ...offer.failed].map((row) => [row.sessionId, row]))
+/** The chats a person's resume can name: what the host offers or failed. */
+export function resumableRows(offer: NativeChatRestartOffer): ReadonlyMap<string, ResumeCandidate> {
+  return new Map([...offer.candidates, ...offer.failed].map((row) => [row.sessionId, row]))
 }
 
 /**
  * Each action answers with a whole host snapshot, and overlapping actions take theirs at different
- * moments, so an older one could bring back a chat a newer one consumed or drop its failure. While
- * actions overlap, an answer moves only its own chats; the rest keeps the last host answer. Once
- * the occurrence is idle again, one authoritative re-read settles everything.
+ * moments, so an older one could bring back a chat a newer one consumed or drop its failure. Once
+ * actions overlap, an answer moves only its own chats; the rest keeps the last host answer. The
+ * obligation stays until a full host read (or a dismissal's answer) publishes while no resume runs,
+ * so a lost, failed or superseded re-read is tried again rather than leaving rows stale.
  */
 export function createRestartAnswerScope() {
-  let overlapped = false
+  let owed = false
   let hostAnswer: NativeChatRestartOffer | null = null
   return {
     /** An action begins; `busy`: another is still in flight. */
     began(busy: boolean): void {
-      overlapped ||= busy
+      owed ||= busy
+    },
+    /** Whether the occurrence still owes one authoritative re-read. */
+    owed: (): boolean => owed,
+    /** A full host answer published while no resume ran: everything shown is current again. */
+    reconciled(): void {
+      owed = false
     },
     /** The host's own answer as last published, before this window's local marks. */
     noteHostAnswer(answer: NativeChatRestartOffer): void {
       hostAnswer = answer
     },
+    hostAnswer: (): NativeChatRestartOffer | null => hostAnswer,
     answerFor(answer: NativeChatRestartOffer, selection: ReadonlySet<string>) {
-      if (!overlapped || hostAnswer === null) {
+      if (!owed || hostAnswer === null) {
         return answer
       }
       const mine = (row: { sessionId: string }) => selection.has(row.sessionId)
@@ -40,14 +43,6 @@ export function createRestartAnswerScope() {
         failed: [...hostAnswer.failed.filter(others), ...answer.failed.filter(mine)],
         listedAt: answer.listedAt
       }
-    },
-    /** True once, when the last of overlapping actions settles: the occurrence re-reads the host. */
-    settled(idle: boolean): boolean {
-      if (!idle || !overlapped) {
-        return false
-      }
-      overlapped = false
-      return true
     }
   }
 }

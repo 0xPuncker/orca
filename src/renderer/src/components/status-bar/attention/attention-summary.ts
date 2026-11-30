@@ -10,6 +10,7 @@ import {
 } from '../../native-chat-recovery/failures/native-chat-resume-failure-guidance'
 import {
   resumeRunFailures,
+  resumeRunNotRepeatable,
   resumeRunView
 } from '../../native-chat-recovery/runs/native-chat-resume-run-view'
 
@@ -81,9 +82,14 @@ export function summarizeResumeHost(
   // An offered agent with a failure record waits as that failure, as in the resume toast: one
   // that may still be working must never be sent again by Resume, and none is counted twice.
   const failing = new Set(waiting.map((failure) => failure.sessionId))
+  // Same rule as the toast and admission: a chat a reply left open only is never resumed again.
+  const settled = resumeRunNotRepeatable(run, offer.failed)
   return {
     pendingIds: offer.candidates
-      .filter((candidate) => !inRun.has(candidate.sessionId) && !failing.has(candidate.sessionId))
+      .filter(
+        ({ sessionId }) =>
+          !inRun.has(sessionId) && !failing.has(sessionId) && !settled.has(sessionId)
+      )
       .map((candidate) => candidate.sessionId),
     running: running ? { done: view?.counts.done ?? 0, total: view?.counts.total ?? 0 } : null,
     failureIds: waiting.map((failure) => failure.sessionId),

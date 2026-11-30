@@ -57,6 +57,29 @@ export function resumeRunFailures(run: ResumeRun | null, failed: readonly Resume
   ])
 }
 
+/** Chats the run's replies so far refused; those the host filed no failure for are open only. */
+export function resumeRunRefused(run: ResumeRun | null): ReadonlySet<string> {
+  return new Set(
+    (run?.continued ?? [])
+      .filter((entry) => entry.outcome === 'refused')
+      .map((entry) => entry.sessionId)
+  )
+}
+
+/** Chats no Resume may send again: a reply said it continued or may have (unknown, pending), or
+ *  refused it with no failure on file. The toast, the status bar and admission share this. */
+export function resumeRunNotRepeatable(
+  run: ResumeRun | null,
+  failed: readonly Pick<ResumeFailure, 'sessionId'>[]
+): ReadonlySet<string> {
+  const filed = new Set(failed.map((failure) => failure.sessionId))
+  return new Set(
+    (run?.continued ?? [])
+      .filter((entry) => (entry.outcome === 'refused' ? !filed.has(entry.sessionId) : true))
+      .map((entry) => entry.sessionId)
+  )
+}
+
 export function resumeRunView(
   run: ResumeRun,
   listed: readonly ResumeCandidate[],

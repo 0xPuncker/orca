@@ -30,7 +30,8 @@ import {
   continueRestartChunks,
   NO_RESTART_CONTINUATION
 } from '../runs/native-chat-restart-continuation-chunks'
-import { watchResumeRunStatus } from '../runs/native-chat-resume-run-status-watch'
+import { createResumeRunStatusWatch } from '../runs/native-chat-resume-run-status-watch'
+import { resumeRunNotRepeatable } from '../runs/native-chat-resume-run-view'
 import { createRestartActionTurn } from './native-chat-restart-action-turn'
 import { createRestartAnswerScope, resumableRows } from './native-chat-restart-answer-scope'
 
@@ -59,7 +60,9 @@ export function createNativeChatRestartOccurrence(
   let readSequence = 0
   /** Memory-only history: retires after viewing and closing its finished summary, or on replacement. */
   let run: ResumeRun | null = null
-  let releaseRunStatus: (() => void) | undefined
+  // One status watch per run in flight, however many actions share it.
+  const inFlightRun = () => (current() && run?.inFlight ? run : null)
+  const runStatus = createResumeRunStatusWatch(inFlightRun, (next) => setRun(next), target)
   let resuming: readonly string[] = resumeRunPendingIds(null)
 
   const emit = (): void => listeners.forEach((listener) => listener())
@@ -166,6 +169,9 @@ export function createNativeChatRestartOccurrence(
     if (mayPublish()) {
       createdHere = ids
       publishAnswer({ candidates: read.candidates, failed: read.failed, listedAt: Date.now() })
+      if (turn.idle()) {
+        answerScope.reconciled()
+      }
     }
     return mayPublish() ? read : { ...EMPTY, available: false }
   }
@@ -189,16 +195,6 @@ export function createNativeChatRestartOccurrence(
     }
   }
 
-  /** One status watch per run in flight, however many actions share it. */
-  function watchRunStatus(): void {
-    const inFlight = () => (current() && run?.inFlight ? run : null)
-    releaseRunStatus ??= watchResumeRunStatus(inFlight, setRun, target)
-  }
-  function releaseRunStatusWatch(): void {
-    releaseRunStatus?.()
-    releaseRunStatus = undefined
-  }
-
   /** Each host action owns its own chats; its status feed reports each chat before the reply. A
    *  chat already resuming is left to its action, and another chat's resume runs beside it, as the
    *  host's per-chat admission allows. `took`: the host's own launch action already took these
@@ -216,11 +212,12 @@ export function createNativeChatRestartOccurrence(
       await turn.waitIdle(() => !current())
     }
     // Checked before any further await, so an activation for a chat already resuming sends nothing.
-    // Only chats the run can track go out, so the run knows every chat still in flight.
-    const rows = resumableRows(offer, run)
+    // Only offered chats go out, so the run tracks each; none a reply said not to resume again.
+    const rows = resumableRows(offer)
+    const notRepeatable = resumeRunNotRepeatable(run, offer.failed)
     const requested = hostTook
       ? [...new Set(sessionIds)]
-      : unsentResumeIds(run, sessionIds).filter((sessionId) => rows.has(sessionId))
+      : unsentResumeIds(run, sessionIds).filter((id) => rows.has(id) && !notRepeatable.has(id))
     // A dismissal owns the occurrence alone: it may delete the offers this would resume.
     if (!current() || requested.length === 0 || dismissing) {
       return
@@ -231,11 +228,12 @@ export function createNativeChatRestartOccurrence(
     const selection = new Set(requested)
     const chats = took ?? requested.flatMap((sessionId) => rows.get(sessionId) ?? [])
     setRun(nextResumeRun(run, chats, Date.now(), startedBy))
-    watchRunStatus()
+    runStatus.watch()
     if (target.kind === 'local') {
       markNativeChatLaunchResumeDecided()
     }
     let outcomes = NO_RESTART_CONTINUATION
+    let reconcile: Promise<unknown> | undefined
     try {
       outcomes = await continueRestartChunks(target, requested, {
         followHostLaunch: took !== undefined,
@@ -249,7 +247,7 @@ export function createNativeChatRestartOccurrence(
         failures: () => offer.failed,
         markUnsent: (ids, at) => {
           markUnsentResumes(ids, at)
-          publishAnswer(offer)
+          publishAnswer(answerScope.hostAnswer() ?? offer)
         }
       })
     } finally {
@@ -260,12 +258,13 @@ export function createNativeChatRestartOccurrence(
         setRun(settleResumeRunAction(run, selection, new Set(attempted), skipped, continued))
       }
       if (!current() || !run?.inFlight) {
-        releaseRunStatusWatch()
+        runStatus.release()
+      }
+      if (current() && turn.idle() && answerScope.owed()) {
+        reconcile = readNativeChatRestartOffer()
       }
     }
-    if (answerScope.settled(turn.idle()) && current()) {
-      await readNativeChatRestartOffer()
-    }
+    await reconcile
     // The toast reports the settled result, even after it was closed mid-run; an interim settle
     // while other chats still resume leaves a closed toast closed.
     if (current() && !run?.inFlight) {
@@ -307,6 +306,7 @@ export function createNativeChatRestartOccurrence(
           setRun(withoutResumeRunSessions(run, sessionIds))
         }
         publishAnswer(result)
+        answerScope.reconciled()
       } else {
         await refreshNativeChatRestartOffer()
       }
@@ -333,7 +333,7 @@ export function createNativeChatRestartOccurrence(
     live = false
     turn.wake()
     discovery.dispose()
-    releaseRunStatusWatch()
+    runStatus.release()
     offeredChatWatch.release()
     consumeNativeChatResumeOnRestartDialogRequest()
   }

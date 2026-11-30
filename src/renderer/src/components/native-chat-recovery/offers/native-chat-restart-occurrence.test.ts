@@ -1,5 +1,5 @@
 import { beforeEach, expect, it, vi } from 'vitest'
-import type { ResumeCandidate } from '../tree/native-chat-resume-on-restart-grouping'
+import type { ResumeCandidate, ResumeFailure } from '../tree/native-chat-resume-on-restart-grouping'
 import type { RestartContinuationBatchResult } from '../runs/native-chat-restart-continuation-chunks'
 import type * as HostOffer from './native-chat-restart-host-offer'
 import type * as Chunks from '../runs/native-chat-restart-continuation-chunks'
@@ -11,7 +11,12 @@ let reply: (result: RestartContinuationBatchResult) => void = () => {}
 const replyTo = new Map<string, (result: RestartContinuationBatchResult) => void>()
 /** Each host action's publish hook, by the chats it sent, to deliver its host snapshot. */
 const publishTo = new Map<string, Parameters<typeof Chunks.continueRestartChunks>[2]['publish']>()
+const markUnsentTo = new Map<
+  string,
+  Parameters<typeof Chunks.continueRestartChunks>[2]['markUnsent']
+>()
 let hostReads = 0
+let hostUnreachable = false
 
 vi.mock('../runs/native-chat-restart-continuation-chunks', async (actual) => ({
   ...(await actual<typeof Chunks>()),
@@ -22,6 +27,7 @@ vi.mock('../runs/native-chat-restart-continuation-chunks', async (actual) => ({
   ) => {
     sent.push([...ids])
     publishTo.set(ids.join(','), owner.publish)
+    markUnsentTo.set(ids.join(','), owner.markUnsent)
     return new Promise<RestartContinuationBatchResult>((resolve) => {
       reply = resolve
       replyTo.set(ids.join(','), resolve)
@@ -29,7 +35,8 @@ vi.mock('../runs/native-chat-restart-continuation-chunks', async (actual) => ({
   }
 }))
 vi.mock('../runs/native-chat-resume-run-status-watch', () => ({
-  watchResumeRunStatus: () => () => {}
+  watchResumeRunStatus: () => () => {},
+  createResumeRunStatusWatch: () => ({ watch: () => {}, release: () => {} })
 }))
 const dismissed: (readonly string[] | undefined)[] = []
 let dismissReply: () => void = () => {}
@@ -37,7 +44,9 @@ vi.mock('./native-chat-restart-host-offer', async (actual) => ({
   ...(await actual<typeof HostOffer>()),
   readRestartHostOffer: async () => {
     hostReads += 1
-    return { candidates: offered, failed: [], available: true }
+    return hostUnreachable
+      ? { candidates: [], failed: [], available: false }
+      : { candidates: offered, failed: hostFailed, available: true }
   },
   dismissRestartHostOffer: (_target: unknown, ids?: readonly string[]) => {
     dismissed.push(ids)
@@ -72,6 +81,13 @@ const chat = (sessionId: string): ResumeCandidate => ({
   recordedAt: 1
 })
 let offered: ResumeCandidate[] = []
+let hostFailed: ResumeFailure[] = []
+const refusal = (sessionId: string): ResumeFailure => ({
+  ...chat(sessionId),
+  failedAt: 2,
+  outcome: 'refused',
+  reason: 'example'
+})
 
 async function occurrence() {
   const { createNativeChatRestartOccurrence } = await import('./native-chat-restart-occurrence')
@@ -87,6 +103,9 @@ beforeEach(() => {
   publishTo.clear()
   hostReads = 0
   offered = [chat('a'), chat('b'), chat('failed')]
+  hostFailed = []
+  hostUnreachable = false
+  markUnsentTo.clear()
 })
 
 it('sends a chat once when Retry is activated again before its action settles', async () => {
@@ -200,6 +219,69 @@ it('reports to the person once the last overlapping action settles, not before',
   store.dispose()
 })
 
+it('re-reads the host after an overlap even when the first re-read is lost', async () => {
+  const store = await occurrence()
+  const first = store.continueNativeChatRestartOffer(['a'])
+  const second = store.continueNativeChatRestartOffer(['b'])
+  replyTo.get('b')!(answered(['b']))
+  await second
+  hostUnreachable = true
+  const readsBefore = hostReads
+  replyTo.get('a')!(answered(['a']))
+  await first
+  expect(hostReads).toBe(readsBefore + 1)
+
+  // The obligation outlives the failed read: the next settle at idle reads again and publishes.
+  hostUnreachable = false
+  offered = [chat('failed')]
+  const third = store.continueNativeChatRestartOffer(['failed'])
+  replyTo.get('failed')!(answered(['failed']))
+  await third
+  expect(hostReads).toBe(readsBefore + 2)
+  expect(store.getNativeChatRestartOffer().candidates.map((row) => row.sessionId)).toEqual([
+    'failed'
+  ])
+  store.dispose()
+})
+
+it('keeps every unsent mark when overlapping actions both lose their reply', async () => {
+  const store = await occurrence()
+  void store.continueNativeChatRestartOffer(['a'])
+  void store.continueNativeChatRestartOffer(['b'])
+  markUnsentTo.get('a')!(['a'], 5)
+  markUnsentTo.get('b')!(['b'], 6)
+  // A fresh host read still offers both: neither may come back as a plain Resume.
+  await store.readNativeChatRestartOffer()
+  const shown = store.getNativeChatRestartOffer()
+  expect(shown.candidates.map((row) => row.sessionId)).toEqual(['failed'])
+  expect(shown.failed.map((row) => [row.sessionId, row.outcome])).toEqual([
+    ['a', 'unconfirmed'],
+    ['b', 'unconfirmed']
+  ])
+  store.dispose()
+})
+
+it('never sends again a chat a reply said continued, may have continued, or left open only', async () => {
+  const store = await occurrence()
+  const first = store.continueNativeChatRestartOffer(['a', 'b', 'failed'])
+  replyTo.get('a,b,failed')!({
+    attempted: ['a', 'b', 'failed'],
+    continued: [
+      { sessionId: 'a', outcome: 'continued' },
+      { sessionId: 'b', outcome: 'unknown' },
+      { sessionId: 'failed', outcome: 'refused' }
+    ],
+    skipped: new Set()
+  })
+  await first
+  // The host still lists all three, with no failure filed for the refusal.
+  expect(startRestartContinue(store, ['a'])).toBe('busy')
+  expect(startRestartContinue(store, ['b'])).toBe('busy')
+  expect(startRestartContinue(store, ['failed'])).toBe('busy')
+  expect(sent).toEqual([['a', 'b', 'failed']])
+  store.dispose()
+})
+
 it('drops a chat its overlapping action skipped once the run settles', async () => {
   const store = await occurrence()
   const first = store.continueNativeChatRestartOffer(['a'])
@@ -232,7 +314,10 @@ it('reports earlier successes after a retry settles', async () => {
   })
   await first
 
-  offered = [chat('failed')]
+  // The host filed a failure for the refusal, which is what makes it retryable.
+  offered = []
+  hostFailed = [refusal('failed')]
+  await store.readNativeChatRestartOffer()
   const retry = store.continueNativeChatRestartOffer(['failed'])
   reply({
     attempted: ['failed'],
@@ -377,6 +462,8 @@ it("accepts a chat's Resume once and another chat's beside it", async () => {
   expect(startRestartContinue(store, ['a'])).toBe('busy')
   expect(startRestartContinue(store, ['b'])).toBe('accepted')
   expect(sent).toEqual([['a'], ['b']])
+  // The host files a failure for a's refusal, so a retry can help.
+  publishTo.get('a')!({ candidates: [chat('b')], failed: [refusal('a')], listedAt: 2 })
   replyTo.get('a')!({
     attempted: ['a'],
     continued: [{ sessionId: 'a', outcome: 'refused' }],

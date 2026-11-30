@@ -3,6 +3,25 @@ import { getStructuredAgentSessionStatusFeed } from '@/runtime/native-chat/statu
 import type { StructuredAgentSessionStatusChange } from '@/runtime/native-chat/status/structured-agent-session-status-dispatch'
 import { observeResumeRun, type ResumeRun } from './native-chat-resume-run'
 
+/** At most one watch at a time, started when a run goes in flight and released when it settles,
+ *  however many actions share the run. */
+export function createResumeRunStatusWatch(
+  current: () => ResumeRun | null,
+  publish: (run: ResumeRun) => void,
+  target?: RuntimeClientTarget
+) {
+  let release: (() => void) | undefined
+  return {
+    watch(): void {
+      release ??= watchResumeRunStatus(current, publish, target)
+    },
+    release(): void {
+      release?.()
+      release = undefined
+    }
+  }
+}
+
 /** Capture every frame, even while the dialog is closed or React batches renders. */
 export function watchResumeRunStatus(
   current: () => ResumeRun | null,
