@@ -95,13 +95,10 @@ async function nextNotice(
       } finally {
         tracking.codexHistoryReading = false
       }
-      // Unknown (failed or interrupted) retries at the next interval.
-      if (!reading) {
-        return null
-      }
-      if (reading.bytes < CODEX_HISTORY_NOTICE_BYTES) {
-        // Why: each reading stats every rollout, so one below the threshold rests the notice a week.
-        restPerfNotice('codex-history', Date.now())
+      if (!reading || reading.bytes < CODEX_HISTORY_NOTICE_BYTES) {
+        // Why: each reading stats every rollout. A complete one under the threshold rests the notice a
+        // week; a failed or cut-short one proves nothing, so it waits a day before walking again.
+        restPerfNotice('codex-history', Date.now(), reading?.complete === true)
         return null
       }
       largeCodexHistory = { usage: reading, at: Date.now() }

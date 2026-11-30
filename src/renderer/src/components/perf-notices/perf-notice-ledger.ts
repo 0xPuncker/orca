@@ -98,12 +98,13 @@ export function snoozePerfNotice(id: PerfNoticeId, now: number): void {
   }
 }
 
-/** A costly reading that found nothing to suggest: the notice skips that reading for a week, across restarts. */
-export function restPerfNotice(id: PerfNoticeId, now: number): void {
+/** A costly reading that found nothing to suggest (a week) or couldn't tell (a day): the notice
+ *  skips that reading for that long, across restarts and windows. */
+export function restPerfNotice(id: PerfNoticeId, now: number, settled: boolean): void {
   const ledger = read()
   const record = ledger.notices[id] ?? { lastShownAt: 0, snoozedUntil: 0 }
   write({
     ...ledger,
-    notices: { ...ledger.notices, [id]: { ...record, snoozedUntil: now + WEEK } }
+    notices: { ...ledger.notices, [id]: { ...record, snoozedUntil: now + (settled ? WEEK : DAY) } }
   })
 }
