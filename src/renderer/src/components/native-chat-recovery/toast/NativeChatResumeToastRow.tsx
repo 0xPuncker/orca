@@ -156,9 +156,11 @@ export function NativeChatResumeToastRow({
                   }
                   size="xs"
                   className={
-                    action === 'dismiss'
-                      ? `ml-auto${waits ? ' cursor-not-allowed' : ''}`
-                      : undefined
+                    action !== 'dismiss'
+                      ? undefined
+                      : waits
+                        ? 'ml-auto cursor-not-allowed'
+                        : 'ml-auto'
                   }
                   aria-disabled={waits || undefined}
                   title={waits ? dismissWaits : undefined}

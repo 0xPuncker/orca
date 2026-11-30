@@ -110,6 +110,7 @@ beforeEach(() => {
   hostUnreachable = false
   readGate = null
   markUnsentTo.clear()
+  vi.useRealTimers()
 })
 
 it('sends a chat once when Retry is activated again before its action settles', async () => {
@@ -346,7 +347,7 @@ it('keeps a retried failure that may have continued out of Retry after its summa
   await first
   // c's reply is lost on the way back: it may have continued too.
   const second = store.continueNativeChatRestartOffer(['c'])
-  markUnsentTo.get('c')!(['c'], Date.now())
+  markUnsentTo.get('c')!(['c'], 5_000)
   replyTo.get('c')!({ attempted: ['c'], continued: [], skipped: new Set() })
   await second
   closeSummary(store)
@@ -365,12 +366,15 @@ it('keeps a retried failure that may have continued out of Retry after its summa
 })
 
 it('offers a continued chat again only once the host records it cut anew', async () => {
+  const markedAt = 1_800_000_000_000
+  vi.useFakeTimers({ toFake: ['Date'] })
+  vi.setSystemTime(markedAt)
   const store = await occurrence()
   const first = store.continueNativeChatRestartOffer(['a'])
   replyTo.get('a')!(answered(['a']))
   await first
   closeSummary(store)
-  offered = [{ ...chat('a'), recordedAt: Date.now() + 60_000 }, chat('b')]
+  offered = [{ ...chat('a'), recordedAt: markedAt + 60_000 }, chat('b')]
   await store.readNativeChatRestartOffer()
   expect(store.getNativeChatRestartOffer().candidates.map((row) => row.sessionId)).toEqual([
     'a',
@@ -378,6 +382,7 @@ it('offers a continued chat again only once the host records it cut anew', async
   ])
   expect(startRestartContinue(store, ['a'])).toBe('accepted')
   store.dispose()
+  vi.useRealTimers()
 })
 
 it('never admits an offer the host also lists as a failure a retry cannot help', async () => {
