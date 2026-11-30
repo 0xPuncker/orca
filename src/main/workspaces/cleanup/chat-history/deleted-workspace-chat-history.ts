@@ -191,7 +191,10 @@ export async function listCodexRolloutsOfDeletedWorkspaces(
     return []
   }
   const now = Date.now()
-  const sessions = await listInScope({ listSessions: listHostSessionsInScope, signal }, parents.scopePaths)
+  const sessions = await listInScope(
+    { listSessions: listHostSessionsInScope, signal },
+    parents.scopePaths
+  )
   const groups = await groupChatsByGoneFolder(
     { signal, listed, parentIds: parents.ids },
     sessions.flatMap((session) =>

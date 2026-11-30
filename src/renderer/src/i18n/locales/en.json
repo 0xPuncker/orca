@@ -31554,7 +31554,7 @@
     "dontShowAgain": "Don't show again",
     "deletedWorkspaceCodexLogs": {
       "title": "Free up space from deleted workspaces",
-      "description": "Codex chats from workspaces you've deleted take up {{size}}. Turn this on to delete chats along with their workspace, including these. Deleted chats can't be recovered.",
+      "description": "Codex chats from workspaces you've deleted take up to {{size}}. Turning this on deletes Orca, Claude Code and Codex chats when their workspace is deleted, including ones already deleted. Deleted chats can't be recovered.",
       "turnOn": "Turn on"
     }
   },

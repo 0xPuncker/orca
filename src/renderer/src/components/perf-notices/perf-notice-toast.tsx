@@ -95,10 +95,10 @@ function copyFor(notice: PerfNotice): Copy {
           'perfNotices.deletedWorkspaceCodexLogs.title',
           'Free up space from deleted workspaces'
         ),
-        // Why: turning it on deletes these chats for good, so the copy says so before the click.
+        // Why: the button skips the setting's confirmation dialog, so the copy says all it says.
         description: translate(
           'perfNotices.deletedWorkspaceCodexLogs.description',
-          "Codex chats from workspaces you've deleted take up {{size}}. Turn this on to delete chats along with their workspace, including these. Deleted chats can't be recovered.",
+          "Codex chats from workspaces you've deleted take up to {{size}}. Turning this on deletes Orca, Claude Code and Codex chats when their workspace is deleted, including ones already deleted. Deleted chats can't be recovered.",
           { size: formatBytes(notice.bytes) }
         ),
         action: {

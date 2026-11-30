@@ -10,7 +10,7 @@ import {
   isPerfNoticeOff,
   type PerfNoticeId
 } from '../../../../shared/perf-notices/perf-notice-settings'
-import { canShowPerfNotice } from './perf-notice-ledger'
+import { canShowPerfNotice, restPerfNotice } from './perf-notice-ledger'
 import {
   DELETED_WORKSPACE_CODEX_LOGS_NOTICE_BYTES,
   isDiskAlmostFull
@@ -75,13 +75,15 @@ async function nextNotice(
       return { id: 'hidden-browser-tabs', count, hours }
     }
   }
-  // Why: main caches this reading for a day, so the five-minute loop doesn't rescan history.
+  // Why: main caches this reading for a day, and one below the threshold rests the notice a week.
   if (
     useAppStore.getState().settings?.deleteChatHistoryWithWorkspace !== true &&
     mayShow('deleted-workspace-codex-logs', now)
   ) {
     const bytes = await window.api.memory.readDeletedWorkspaceCodexLogBytes()
-    if (!blocked() && bytes >= DELETED_WORKSPACE_CODEX_LOGS_NOTICE_BYTES) {
+    if (bytes < DELETED_WORKSPACE_CODEX_LOGS_NOTICE_BYTES) {
+      restPerfNotice('deleted-workspace-codex-logs', Date.now())
+    } else if (!blocked()) {
       return { id: 'deleted-workspace-codex-logs', bytes }
     }
   }
