@@ -54,8 +54,9 @@ export function claudeToolRunsOnScreen(lines: readonly string[]): boolean {
   return lines.some((line) => TOOL_RUNNING_RE.test(line))
 }
 
-// Codex's TUI spinner/footer rows that tick while waiting on the model.
-const CODEX_STATUS_RE = /^\s*(?:[\u2022\u00B7•]\s*)?(?:Working|Thinking|Waiting)\b.*esc to interrupt|esc to interrupt/iu
+// Codex's TUI spinner/footer rows that tick while waiting on the model (including narrow-pane truncation).
+const CODEX_STATUS_RE =
+  /^\s*(?:[\u2022\u00B7•]\s*)?(?:Working|Thinking|Waiting)\b(?:\s*\(\d+[hms]|.*esc to)|esc to interrupt/iu
 
 /** Codex's visible screen without its ticking spinner/footer/divider rows. */
 export function codexReplyScreen(lines: readonly string[]): string {
