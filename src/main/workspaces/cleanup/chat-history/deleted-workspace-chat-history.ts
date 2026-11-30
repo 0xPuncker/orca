@@ -163,12 +163,13 @@ export async function sweepDeletedWorkspaceChatHistory(
 
 async function listHostSessionsInScope(
   scopePaths: string[],
-  signal?: AbortSignal
+  signal?: AbortSignal,
+  agents?: readonly AiVaultAgent[]
 ): Promise<AiVaultSession[]> {
   return (
     await listAiVaultSessions(
       // Unlimited: a capped list would leave older sessions of deleted workspaces behind.
-      { unlimited: true, scopePaths, scopeOnly: true },
+      { unlimited: true, scopePaths, scopeOnly: true, agents },
       { signal }
     )
   ).sessions
@@ -192,7 +193,12 @@ export async function listCodexRolloutsOfDeletedWorkspaces(
   }
   const now = Date.now()
   const sessions = await listInScope(
-    { listSessions: listHostSessionsInScope, signal },
+    // Codex only: other agents' transcripts are never discovered or parsed for this reading.
+    {
+      listSessions: (scopePaths, scanSignal) =>
+        listHostSessionsInScope(scopePaths, scanSignal, ['codex']),
+      signal
+    },
     parents.scopePaths
   )
   const groups = await groupChatsByGoneFolder(

@@ -21,6 +21,8 @@ export type AiVaultScanOptions = {
   codebuddyProjectsDir?: string
   qoderProjectsDir?: string
   codexSessionsDir?: string
+  /** Discover only these agents' sources. */
+  agents?: readonly AiVaultAgent[]
   additionalCodexSessionsDirs?: readonly string[]
   // Override the default Codex home to test unprefixed resume commands without reading user data.
   defaultCodexHomeDir?: string

@@ -184,7 +184,10 @@ async function walkCandidates(
   scopePaths: readonly string[]
 ): Promise<SessionFileCandidate[]> {
   const { candidates, seenPaths } = await walkInventory(args, scopePaths)
-  pruneSessionScopeCwds(seenPaths)
+  // Why: a scan of some agents never saw the others' files, so it can't say they are gone.
+  if (!args.options.agents) {
+    pruneSessionScopeCwds(seenPaths)
+  }
   const workload = aiVaultScanWorkload(args.options.signal)
   const remaining: SessionFileCandidate[] = []
   for (const [index, candidate] of candidates.entries()) {
