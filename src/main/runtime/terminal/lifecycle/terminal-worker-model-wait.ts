@@ -4,7 +4,9 @@ import {
   claudeCompactingOnScreen,
   claudeReplyScreen,
   claudeToolRunsOnScreen,
-  claudeTurnDoneOnScreen
+  claudeTurnDoneOnScreen,
+  codexReplyScreen,
+  replyScreenUnchanged
 } from '../wait/claude-model-wait-screen'
 import { readClaudeToolReturnWithoutRequest } from '../../../claude/transcripts/claude-tool-return-without-request'
 import { codexToolReturnWithoutReply } from '../../../codex/history/rollouts/codex-tool-return-without-reply'
@@ -19,6 +21,13 @@ import type { WorkerTurnStopDispatch } from '../../orchestration/workers/turn-st
 const SCREEN_RECHECK_MS = 20_000
 const CODEX_OUTPUT_AFTER_HOOK_MS = 60_000
 
+type ScreenRevision = {
+  state: unknown
+  outputSequence: number
+  cols: number
+  rows: number
+}
+
 /** A terminal worker whose hooks went quiet in model time: Claude's screen, or Codex's rollout, says
  *  whether a reply is still arriving. True keeps the stopwatch running. */
 export abstract class RuntimeTerminalWorkerModelWait extends RuntimePtyExitWorkerObservation {
@@ -32,15 +41,34 @@ export abstract class RuntimeTerminalWorkerModelWait extends RuntimePtyExitWorke
       // Codex writes no item while a reply streams, so only a tool's output left last says stuck.
       const toolReturnedAt = await toolReturnWithoutRequest(wait, [])
       if (toolReturnedAt !== null && wait.stillWaiting()) {
-        this.reportTerminalModelWait(handle, paneKey, wait, toolReturnedAt)
+        const target = this.modelWaitTarget(handle, paneKey)
+        if (!target) {
+          return true
+        }
+        const screen = target.kind === 'local' ? this.readLiveTerminalScreenLines(ptyId) : null
+        const stillWaiting =
+          target.kind === 'local' && screen !== null
+            ? this.screenStillSilentPredicate(
+                ptyId,
+                wait,
+                codexReplyScreen,
+                codexReplyScreen(screen),
+                this.terminalScreenRevision(ptyId)
+              )
+            : undefined
+        this.reportTerminalModelWait(handle, target, wait, toolReturnedAt, stillWaiting)
       }
       return true
     }
     // Streaming only if both looks saw the reply grow: one redraw (Claude restarting a stalled
     // request redraws its status) changes the screen once, a reply keeps changing it.
     const looks: (readonly string[] | null)[] = [this.readLiveTerminalScreenLines(ptyId)]
+    let afterRev: ScreenRevision | null = null
     for (let look = 1; look < 3; look++) {
       await new Promise((resolve) => setTimeout(resolve, SCREEN_RECHECK_MS))
+      if (look === 2) {
+        afterRev = this.terminalScreenRevision(ptyId)
+      }
       looks.push(this.readLiveTerminalScreenLines(ptyId))
     }
     const [first, middle, after] = looks
@@ -60,41 +88,71 @@ export abstract class RuntimeTerminalWorkerModelWait extends RuntimePtyExitWorke
     const toolReturnedAt = await toolReturnWithoutRequest(wait, after)
     // A hook during the read restarted the stopwatch: this stretch is over.
     if (wait.stillWaiting()) {
-      // A resumed reply fires no hook: the stall holds only while the reply area stays unchanged.
-      const silentScreen = claudeReplyScreen(after)
-      let cachedRev = this.terminalScreenRevision(ptyId)
-      this.reportTerminalModelWait(handle, paneKey, wait, toolReturnedAt, () => {
-        if (!wait.stillWaiting()) {
-          return false
-        }
-        const rev = this.terminalScreenRevision(ptyId)
-        if (
-          rev !== null &&
-          cachedRev !== null &&
-          rev.state === cachedRev.state &&
-          rev.outputSequence === cachedRev.outputSequence &&
-          rev.cols === cachedRev.cols &&
-          rev.rows === cachedRev.rows
-        ) {
-          return true
-        }
-        const now = this.readLiveTerminalScreenLines(ptyId)
-        if (now === null || claudeReplyScreen(now) !== silentScreen) {
-          return false
-        }
-        cachedRev = rev
+      const target = this.modelWaitTarget(handle, paneKey)
+      if (!target) {
         return true
-      })
+      }
+      // Only local targets record in-memory stall status; remote targets skip unused screen work.
+      const stillWaiting =
+        target.kind === 'local'
+          ? this.screenStillSilentPredicate(
+              ptyId,
+              wait,
+              claudeReplyScreen,
+              claudeReplyScreen(after),
+              afterRev
+            )
+          : undefined
+      this.reportTerminalModelWait(handle, target, wait, toolReturnedAt, stillWaiting)
     }
     return true
   }
 
-  private terminalScreenRevision(ptyId: string): {
-    state: unknown
-    outputSequence: number
-    cols: number
-    rows: number
-  } | null {
+  private screenStillSilentPredicate(
+    ptyId: string,
+    wait: TerminalModelWait,
+    extractReply: (lines: readonly string[]) => string,
+    initialReply: string,
+    initialRev: ScreenRevision | null
+  ): () => boolean {
+    let silentScreen = initialReply
+    let cachedRev = initialRev
+    return () => {
+      if (!wait.stillWaiting()) {
+        return false
+      }
+      const rev = this.terminalScreenRevision(ptyId)
+      if (
+        rev !== null &&
+        cachedRev !== null &&
+        rev.state === cachedRev.state &&
+        rev.outputSequence === cachedRev.outputSequence &&
+        rev.cols === cachedRev.cols &&
+        rev.rows === cachedRev.rows
+      ) {
+        return true
+      }
+      const now = this.readLiveTerminalScreenLines(ptyId)
+      if (now === null) {
+        return false
+      }
+      const resized =
+        rev !== null &&
+        cachedRev !== null &&
+        (rev.cols !== cachedRev.cols || rev.rows !== cachedRev.rows)
+      const currentReply = extractReply(now)
+      if (!replyScreenUnchanged(silentScreen, currentReply, resized)) {
+        return false
+      }
+      if (resized) {
+        silentScreen = currentReply
+      }
+      cachedRev = rev
+      return true
+    }
+  }
+
+  private terminalScreenRevision(ptyId: string): ScreenRevision | null {
     const state = this.headlessTerminals?.get(ptyId)
     if (!state) {
       return null
@@ -105,15 +163,14 @@ export abstract class RuntimeTerminalWorkerModelWait extends RuntimePtyExitWorke
 
   private reportTerminalModelWait(
     handle: string,
-    paneKey: string,
+    target: WorkerTurnStopDispatch,
     wait: TerminalModelWait,
     toolReturnedAt: number | null,
-    stillWaiting: () => boolean = wait.stillWaiting
+    stillWaiting?: () => boolean
   ): void {
     // Re-read: the Dispatch may have settled while the screen and transcript were read.
     const db = this._orchestrationDb
-    const target = this.modelWaitTarget(handle, paneKey)
-    if (!db || !target) {
+    if (!db) {
       return
     }
     // No screen text goes into the mail: any line picked from it can be the worker's own output.
@@ -128,10 +185,14 @@ export abstract class RuntimeTerminalWorkerModelWait extends RuntimePtyExitWorke
           toolReturnedAt !== null ? `tool:${toolReturnedAt}` : `${wait.turnKey}:${wait.since}`,
         waitedMs: Date.now() - (toolReturnedAt ?? wait.since),
         ...(toolReturnedAt !== null ? { toolReturnedAt } : {}),
-        stillWaiting,
-        onStallRecorded: (clear) => {
-          wait.onCleared?.(clear)
-        }
+        ...(stillWaiting
+          ? {
+              stillWaiting,
+              onStallRecorded: (clear: () => void) => {
+                wait.onCleared?.(clear)
+              }
+            }
+          : {})
       },
       this.workerTurnStopReportDeps
     )

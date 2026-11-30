@@ -404,3 +404,31 @@ it('skips terminal screen reads when PTY output is unchanged and clears on owner
   clearOwner?.()
   expect(workerModelWaitStallCount()).toBe(baseline)
 })
+
+it('preserves a Claude stall across pane resize reflow and clears a Codex stall when reply output resumes', async () => {
+  db = new OrchestrationDb(':memory:')
+  const { dispatchId } = localRoute(db)
+  const screen = ['⏺ Reading the config file carefully', '✻ Zigzagging… (12m 0s)', '❯', FOOTER]
+  let cols = 120
+  let rows = 40
+  const headlessState = {
+    outputSequence: 10,
+    emulator: { getAppliedSize: () => ({ cols, rows }) }
+  }
+  const watcher = Object.assign(observer(db, screen), {
+    headlessTerminals: new Map([['pty-1', headlessState]])
+  }) as RuntimeTerminalWorkerModelWait
+  await observeStalledStretch(watcher, stalledStretch())
+  expect(readWorkerModelWaitStall(dispatchId)).toBeDefined()
+
+  // Narrowing the pane wraps the same reply text onto two rows without new model output.
+  cols = 24
+  headlessState.outputSequence = 11
+  screen.splice(0, 1, '⏺ Reading the config', 'file carefully')
+  expect(readWorkerModelWaitStall(dispatchId)).toBeDefined()
+
+  // New reply text clears the stall immediately.
+  headlessState.outputSequence = 12
+  screen.splice(2, 0, '⏺ Port is 8080')
+  expect(readWorkerModelWaitStall(dispatchId)).toBeUndefined()
+})

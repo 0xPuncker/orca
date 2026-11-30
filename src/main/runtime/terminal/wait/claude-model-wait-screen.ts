@@ -47,3 +47,24 @@ export function claudeCompactingOnScreen(lines: readonly string[]): boolean {
 export function claudeToolRunsOnScreen(lines: readonly string[]): boolean {
   return lines.some((line) => TOOL_RUNNING_RE.test(line))
 }
+
+// Codex's TUI spinner/footer rows that tick while waiting on the model.
+const CODEX_STATUS_RE = /^\s*(?:[\u2022\u00B7•]\s*)?(?:Working|Thinking|Waiting)\b.*esc to interrupt|esc to interrupt/iu
+
+/** Codex's visible screen without its ticking spinner/footer rows. */
+export function codexReplyScreen(lines: readonly string[]): string {
+  return lines
+    .filter((line) => !CODEX_STATUS_RE.test(line))
+    .map((line) => line.trimEnd())
+    .join('\n')
+}
+
+/** True when no new reply text appeared; collapses whitespace so horizontal reflow on resize stays equal. */
+export function replyScreenUnchanged(before: string, after: string, resized: boolean): boolean {
+  const prev = before.replace(/\s+/g, ' ').trim()
+  const next = after.replace(/\s+/g, ' ').trim()
+  if (prev === next) {
+    return true
+  }
+  return resized && next.length > 0 && prev.endsWith(next)
+}
