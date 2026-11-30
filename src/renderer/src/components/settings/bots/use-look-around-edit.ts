@@ -7,7 +7,7 @@ import { botRefKey } from '@/lib/bot-hosts'
 import { readHostBots } from '@/lib/bot-catalog-snapshot'
 import { viewerTimeZone } from '@/components/bots/bot-look-around-copy'
 import {
-  lookAroundHostTakesCustom,
+  probeLookAroundSetting,
   refreshLookAroundStatus,
   type LookAroundStatus
 } from '@/components/bots/use-look-around-status'
@@ -17,7 +17,8 @@ import {
   currentLookEdit,
   lookEditScheduleKey,
   lookEditState,
-  noteSavedLookSchedule,
+  noteSavedLookSetting,
+  revalidateLookEdit,
   stageLookEdit,
   withLookEditPreflight,
   type LookEditIntent,
@@ -42,10 +43,11 @@ export function useLookAroundEdit(
   const setting = botLookAround(bot)
   const key = botRefKey(bot)
   const savedSchedule = lookEditScheduleKey(setting)
+  const savedTimezone = setting.timezone
   const localIntent = useRef(createLookEditState(key))
   // A zone picked here that the bot doesn't show yet. A schedule edit meanwhile saves with it instead
   // of waiting for this editor to see the zone land, which closing Settings would never do.
-  const pickedZone = useRef<{ key: string; timezone: string | null } | null>(null)
+  const pickedZone = useRef<{ key: string; timezone: string | null; token: number } | null>(null)
   const [pending, setHeld] = useState<HeldEdit | null>(null)
   const held =
     pending?.state.key === key && pending.savedSchedule === savedSchedule ? pending : null
@@ -55,13 +57,13 @@ export function useLookAroundEdit(
   const hostZone = status?.upNext.hostTimeZone
   const clockReady =
     (!readError && hostZone !== undefined) || hasRuntimeRpcErrorCode(readError, 'method_not_found')
-  const askZone = !setting.timezone && hostZone !== undefined && hostZone !== viewerTimeZone()
+  const askZone = !savedTimezone && hostZone !== undefined && hostZone !== viewerTimeZone()
 
   useLayoutEffect(() => {
     const state = lookEditState(key, localIntent.current)
-    noteSavedLookSchedule(state, savedSchedule)
+    noteSavedLookSetting(state, savedSchedule, savedTimezone)
     localIntent.current = state
-  }, [key, savedSchedule])
+  }, [key, savedSchedule, savedTimezone])
 
   const save = useCallback(
     (next: LookAroundPatch, intent: LookEditIntent, state: LookEditState): void => {
@@ -79,15 +81,18 @@ export function useLookAroundEdit(
         commit()
         return
       }
+      const before = { savedSchedule: state.savedSchedule, savedTimezone: state.savedTimezone }
       void withLookEditPreflight(
         state,
-        () => lookAroundHostTakesCustom(bot),
-        (current) => {
+        () => probeLookAroundSetting(bot),
+        (current, live) => {
           // The catalog can advance while the editor is closed.
           const listed = readHostBots(bot.hostId).find((entry) => entry.id === bot.id)
           if (listed) {
-            noteSavedLookSchedule(current, lookEditScheduleKey(botLookAround(listed)))
+            const saved = botLookAround(listed)
+            noteSavedLookSetting(current, lookEditScheduleKey(saved), saved.timezone)
           }
+          revalidateLookEdit(current, before, live)
           commit(current)
         }
       )
@@ -101,13 +106,10 @@ export function useLookAroundEdit(
       return
     }
     const current = lookEditState(key, held.state)
-    if (
-      held.intent.schedule !== current.latest.schedule ||
-      held.intent.timezone !== current.latest.timezone
-    ) {
+    if (held.intent.schedule !== current.latest.schedule) {
       return
     }
-    if (!setting.timezone && (!held.waitingForClock || !clockReady)) {
+    if (!savedTimezone && (!held.waitingForClock || !clockReady)) {
       return
     }
     if (askZone) {
@@ -117,21 +119,25 @@ export function useLookAroundEdit(
     // oxlint-disable-next-line react-doctor/no-adjust-state-on-prop-change -- The host clock or saved zone admits this pending save.
     setHeld(null)
     save(held.patch, held.intent, current)
-  }, [held, key, clockReady, askZone, setting.timezone, save])
+  }, [held, key, clockReady, askZone, savedTimezone, save])
 
   const change = (edit: LookAroundPatch): void => {
     const schedule = edit.every !== undefined || edit.times !== undefined
-    const zone = !setting.timezone && pickedZone.current?.key === key ? pickedZone.current : null
-    const next =
-      schedule && edit.timezone === undefined && zone ? { ...edit, timezone: zone.timezone } : edit
-    if (next.timezone !== undefined) {
-      pickedZone.current = { key, timezone: next.timezone }
-    }
-    const choosing = schedule || next.timezone !== undefined
     const state = lookEditState(key, localIntent.current)
     localIntent.current = state
+    const picked = pickedZone.current
+    const zone =
+      !savedTimezone && picked?.key === key && picked.token === state.latest.timezone
+        ? picked
+        : null
+    const next =
+      schedule && edit.timezone === undefined && zone ? { ...edit, timezone: zone.timezone } : edit
     const intent = stageLookEdit(state, next)
-    if (schedule && next.timezone === undefined && !setting.timezone && (!clockReady || askZone)) {
+    if (next.timezone !== undefined) {
+      pickedZone.current = { key, timezone: next.timezone, token: intent.timezone }
+    }
+    const choosing = schedule || next.timezone !== undefined
+    if (schedule && next.timezone === undefined && !savedTimezone && (!clockReady || askZone)) {
       setHeld({
         patch: {
           ...next,

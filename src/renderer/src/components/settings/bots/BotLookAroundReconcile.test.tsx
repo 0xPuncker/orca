@@ -7,23 +7,34 @@ import { afterEach, beforeEach, expect, it, vi, type Mock } from 'vitest'
 import { patchLookAround, type BotLookAround } from '../../../../../shared/bots/bot-look-around'
 import type { BotUpdateParams } from '../../../../../shared/rpc-contract/bots-params'
 import type * as LookAroundCopy from '@/components/bots/bot-look-around-copy'
-import type { LookAroundStatus } from '@/components/bots/use-look-around-status'
+import type * as LookAroundStatusModule from '@/components/bots/use-look-around-status'
 import { publishBots, readBots, subscribeToBotChanges } from '@/lib/bot-catalog-snapshot'
+import type * as BotHosts from '@/lib/bot-hosts'
+
+type LookAroundStatus = LookAroundStatusModule.LookAroundStatus
 
 const mocks = vi.hoisted(
   (): {
     status: LookAroundStatus | null
-    probe: Mock<() => Promise<boolean>>
+    probe: Mock<() => Promise<LookAroundStatus>>
   } => ({
     status: null,
-    probe: vi.fn(async () => true)
+    probe: vi.fn()
   })
 )
-vi.mock('@/components/bots/use-look-around-status', () => ({
+vi.mock('@/lib/bot-hosts', async (original) => ({
+  ...(await original<typeof BotHosts>()),
+  callBotRpc: mocks.probe
+}))
+vi.mock('@/components/bots/use-bot-host-read', () => ({
+  createBotHostRead: () => ({ request: () => {} }),
+  useBotHostRead: () => null
+}))
+vi.mock('@/components/bots/use-look-around-status', async (original) => ({
+  ...(await original<typeof LookAroundStatusModule>()),
   useLookAroundStatus: () => mocks.status,
   useLookAroundReadError: () => null,
   useLookAroundFailing: () => 0,
-  lookAroundHostTakesCustom: mocks.probe,
   refreshLookAroundStatus: vi.fn()
 }))
 vi.mock('./BotLookAroundStatus', () => ({
@@ -64,18 +75,16 @@ vi.mock('@/components/ui/select', () => ({
 import { BotLookAroundSection } from './BotLookAroundSection'
 import { lookAroundEditorBot as base } from './look-around-editor.test-fixture'
 
-function deferred() {
-  let resolve!: (value: boolean) => void
-  const promise = new Promise<boolean>((done) => {
-    resolve = done
-  })
-  return { promise, resolve }
-}
+const hostStatus = (setting: BotLookAround): LookAroundStatus => ({
+  setting,
+  upNext: { running: false, seenAt: 0, hostTimeZone: 'UTC' }
+})
 
 /** Settings bound to a live saved bot: our saves and saves from elsewhere both reach the editor. */
 function live(initial: BotLookAround) {
   let saved = initial
   const publish = (): void => publishBots([{ ...base, lookAround: saved }])
+  mocks.probe.mockImplementation(async () => hostStatus(saved))
   publish()
   const update = vi.fn(async ({ lookAround }: BotUpdateParams['updates']) => {
     saved = patchLookAround(saved, lookAround ?? {}, 0, 'UTC')
@@ -97,21 +106,20 @@ function live(initial: BotLookAround) {
     saved: () => saved,
     render: () => render(<Settings />),
     /** A save from elsewhere (the bot, another client). */
-    external: (next: Partial<BotLookAround>) =>
+    external: (next: Partial<BotLookAround>, refreshCatalog = true) =>
       act(() => {
         saved = { ...saved, ...next }
-        publish()
+        if (refreshCatalog) {
+          publish()
+        }
       }),
     close: () => act(() => fireEvent.click(screen.getByRole('button', { name: 'Back' })))
   }
 }
 
 beforeEach(() => {
-  mocks.status = {
-    setting: base.lookAround!,
-    upNext: { running: false, seenAt: 0, hostTimeZone: 'UTC' }
-  }
-  mocks.probe.mockReset().mockResolvedValue(true)
+  mocks.status = hostStatus(base.lookAround!)
+  mocks.probe.mockReset()
 })
 afterEach(() => {
   cleanup()
@@ -150,11 +158,11 @@ it.each<[string, boolean, boolean]>([
 it.each([true, false])(
   'keeps a preset chosen while a first zone is pending (close before it resolves=%s)',
   async (close) => {
-    const zone = deferred()
-    mocks.probe.mockReturnValueOnce(zone.promise)
+    const zone = Promise.withResolvers<LookAroundStatus>()
     const unzoned = { ...base.lookAround!, every: 'every-4h' as const, timezone: undefined }
     mocks.status = { setting: unzoned, upNext: { running: false, seenAt: 0, hostTimeZone: 'UTC' } }
     const settings = live(unzoned)
+    mocks.probe.mockReturnValueOnce(zone.promise)
     settings.render()
     fireEvent.click(screen.getByRole('button', { name: 'Change' }))
     fireEvent.change(screen.getAllByRole('combobox')[1]!, { target: { value: 'UTC' } })
@@ -162,24 +170,24 @@ it.each([true, false])(
     if (close) {
       settings.close()
     }
-    await act(async () => zone.resolve(true))
+    await act(async () => zone.resolve(hostStatus(unzoned)))
     await act(async () => {})
     expect(settings.saved()).toMatchObject({ every: 'mornings', timezone: 'UTC' })
   }
 )
 
 it('a preset chosen while a first zone is pending saves nothing if the zone is refused', async () => {
-  const zone = deferred()
-  mocks.probe.mockReturnValueOnce(zone.promise).mockResolvedValue(false)
+  const zone = Promise.withResolvers<LookAroundStatus>()
   const unzoned = { ...base.lookAround!, every: 'every-4h' as const, timezone: undefined }
   mocks.status = { setting: unzoned, upNext: { running: false, seenAt: 0, hostTimeZone: 'UTC' } }
   const settings = live(unzoned)
+  mocks.probe.mockReturnValueOnce(zone.promise).mockRejectedValue(new Error('offline'))
   settings.render()
   fireEvent.click(screen.getByRole('button', { name: 'Change' }))
   fireEvent.change(screen.getAllByRole('combobox')[1]!, { target: { value: 'UTC' } })
   fireEvent.change(screen.getAllByRole('combobox')[0]!, { target: { value: 'mornings' } })
   settings.close()
-  await act(async () => zone.resolve(false))
+  await act(async () => zone.reject(new Error('offline')))
   await act(async () => {})
   expect(settings.update).not.toHaveBeenCalled()
   expect(settings.saved()).toMatchObject({ every: 'every-4h', timezone: undefined })
@@ -213,17 +221,21 @@ it.each<[string, () => HTMLElement, string[]]>([
 const hours = (): string[] =>
   screen.getAllByRole<HTMLInputElement>('textbox', { name: 'Hour' }).map((field) => field.value)
 
+function editFirstHour(): void {
+  const hour = screen.getAllByRole('textbox', { name: 'Hour' })[0]!
+  act(() => hour.focus())
+  fireEvent.change(hour, { target: { value: '7' } })
+  act(() => hour.blur())
+}
+
 it.each(['stay open', 'close after the external save', 'close before the external save'])(
   'keeps an external schedule when a pending save succeeds and we %s',
   async (when) => {
-    const preflight = deferred()
-    mocks.probe.mockReturnValue(preflight.promise)
+    const preflight = Promise.withResolvers<LookAroundStatus>()
     const settings = live(base.lookAround!)
+    mocks.probe.mockReturnValue(preflight.promise)
     settings.render()
-    const hour = screen.getAllByRole('textbox', { name: 'Hour' })[0]!
-    act(() => hour.focus())
-    fireEvent.change(hour, { target: { value: '7' } })
-    act(() => hour.blur())
+    editFirstHour()
     expect(settings.saved().times).toEqual(['09:30', '14:00'])
 
     if (when === 'close before the external save') {
@@ -233,11 +245,86 @@ it.each(['stay open', 'close after the external save', 'close before the externa
     if (when === 'close after the external save') {
       settings.close()
     }
-    await act(async () => preflight.resolve(true))
+    await act(async () => preflight.resolve(hostStatus(base.lookAround!)))
 
     expect(settings.saved().times).toEqual(['10:00', '16:00'])
+    expect(settings.update).not.toHaveBeenCalled()
   }
 )
+
+it.each([
+  'open with a stale catalog',
+  'closed with a stale catalog',
+  'closed without a catalog entry'
+])('keeps the host schedule seen by a pending preflight when Settings is %s', async (editor) => {
+  const settings = live(base.lookAround!)
+  const preflight = Promise.withResolvers<LookAroundStatus>()
+  mocks.probe.mockReturnValue(preflight.promise)
+  settings.render()
+  editFirstHour()
+  if (editor !== 'open with a stale catalog') {
+    settings.close()
+  }
+  if (editor === 'closed without a catalog entry') {
+    act(() => publishBots([]))
+  }
+  settings.external({ times: ['10:00', '16:00'] }, false)
+  await act(async () => preflight.resolve(hostStatus(settings.saved())))
+
+  expect(settings.saved().times).toEqual(['10:00', '16:00'])
+  expect(settings.update).not.toHaveBeenCalled()
+})
+
+it('saves a deferred schedule edit after Settings closes when the host schedule stayed the same', async () => {
+  const settings = live(base.lookAround!)
+  const preflight = Promise.withResolvers<LookAroundStatus>()
+  mocks.probe.mockReturnValue(preflight.promise)
+  settings.render()
+  editFirstHour()
+  settings.close()
+  act(() => publishBots([]))
+  expect(settings.saved().times).toEqual(['09:30', '14:00'])
+  expect(settings.update).not.toHaveBeenCalled()
+
+  await act(async () => preflight.resolve(hostStatus(settings.saved())))
+
+  expect(settings.saved().times).toEqual(['07:30', '14:00'])
+})
+
+it.each(['the host preflight', 'the catalog'])(
+  'keeps an external timezone seen by %s while a zone save is pending',
+  async (source) => {
+    const settings = live(base.lookAround!)
+    const preflight = Promise.withResolvers<LookAroundStatus>()
+    mocks.probe.mockReturnValue(preflight.promise)
+    settings.render()
+    fireEvent.click(screen.getByRole('button', { name: 'Change' }))
+    fireEvent.change(screen.getAllByRole('combobox')[1]!, {
+      target: { value: 'America/Los_Angeles' }
+    })
+    const refreshCatalog = source === 'the catalog'
+    settings.external({ timezone: 'Asia/Tokyo' }, refreshCatalog)
+    await act(async () =>
+      preflight.resolve(hostStatus(refreshCatalog ? base.lookAround! : settings.saved()))
+    )
+
+    expect(settings.saved().timezone).toBe('Asia/Tokyo')
+    expect(settings.update).not.toHaveBeenCalled()
+  }
+)
+
+it('keeps the host timezone while saving the independent schedule from a pending zone answer', async () => {
+  const settings = live({ ...base.lookAround!, timezone: undefined })
+  const preflight = Promise.withResolvers<LookAroundStatus>()
+  mocks.probe.mockReturnValue(preflight.promise)
+  settings.render()
+  editFirstHour()
+  fireEvent.click(screen.getByRole('button', { name: /Server/ }))
+  settings.external({ timezone: 'Asia/Tokyo' }, false)
+  await act(async () => preflight.resolve(hostStatus(settings.saved())))
+
+  expect(settings.saved()).toMatchObject({ times: ['07:30', '14:00'], timezone: 'Asia/Tokyo' })
+})
 
 it('keeps an external schedule and zone when a schedule edit was waiting for a zone', async () => {
   const settings = live({ ...base.lookAround!, timezone: undefined })
@@ -340,7 +427,7 @@ it.each<[string, boolean, boolean, { shown: string[]; indicator: string; times: 
     fireEvent.change(hour, { target: { value: '7' } })
     if (blur) {
       // The host can't be reached for the save on blur; it can by the time Settings closes.
-      mocks.probe.mockResolvedValueOnce(false)
+      mocks.probe.mockRejectedValueOnce(new Error('offline'))
       await act(async () => fireEvent.focusOut(hour))
     }
     if (reopen) {

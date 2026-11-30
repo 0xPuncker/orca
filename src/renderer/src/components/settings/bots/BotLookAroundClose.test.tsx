@@ -2,7 +2,7 @@
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { useState, type ReactNode } from 'react'
 import { afterEach, beforeEach, expect, it, vi, type Mock } from 'vitest'
-import { patchLookAround } from '../../../../../shared/bots/bot-look-around'
+import { botLookAround, patchLookAround } from '../../../../../shared/bots/bot-look-around'
 import type { BotUpdateParams } from '../../../../../shared/rpc-contract/bots-params'
 import type * as LookAroundCopy from '@/components/bots/bot-look-around-copy'
 import type { LookAroundStatus } from '@/components/bots/use-look-around-status'
@@ -24,7 +24,8 @@ vi.mock('@/components/bots/use-look-around-status', () => ({
   useLookAroundStatus: () => mocks.status,
   useLookAroundReadError: () => mocks.error,
   useLookAroundFailing: () => 0,
-  lookAroundHostTakesCustom: mocks.probe,
+  probeLookAroundSetting: async (bot: typeof base) =>
+    (await mocks.probe()) ? botLookAround(bot) : null,
   refreshLookAroundStatus: mocks.refresh
 }))
 vi.mock('./BotLookAroundStatus', () => ({ BotLookAroundStatus: () => null }))
