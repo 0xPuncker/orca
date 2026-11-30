@@ -59,12 +59,14 @@ export function codexReplyScreen(lines: readonly string[]): string {
     .join('\n')
 }
 
-/** True when no new reply text appeared; collapses whitespace so horizontal reflow on resize stays equal. */
+/** True when no new reply text appeared; strips whitespace so hard-wrapped reflow stays equal. */
 export function replyScreenUnchanged(before: string, after: string, resized: boolean): boolean {
-  const prev = before.replace(/\s+/g, ' ').trim()
-  const next = after.replace(/\s+/g, ' ').trim()
+  const prev = before.replace(/\s+/g, '')
+  const next = after.replace(/\s+/g, '')
   if (prev === next) {
     return true
   }
-  return resized && next.length > 0 && prev.endsWith(next)
+  return (
+    resized && prev.length > 0 && next.length > 0 && (prev.endsWith(next) || next.endsWith(prev))
+  )
 }

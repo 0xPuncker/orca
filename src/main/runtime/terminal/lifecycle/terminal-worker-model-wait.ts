@@ -142,6 +142,8 @@ export abstract class RuntimeTerminalWorkerModelWait extends RuntimePtyExitWorke
         (rev.cols !== cachedRev.cols || rev.rows !== cachedRev.rows)
       const currentReply = extractReply(now)
       if (!replyScreenUnchanged(silentScreen, currentReply, resized)) {
+        // Resumed reply output restarts the silence clock so a later pause won't reuse the old timestamp.
+        wait.toolSeenRunning()
         return false
       }
       if (resized) {

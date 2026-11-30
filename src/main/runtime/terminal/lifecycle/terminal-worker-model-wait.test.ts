@@ -421,14 +421,20 @@ it('preserves a Claude stall across pane resize reflow and clears a Codex stall 
   await observeStalledStretch(watcher, stalledStretch())
   expect(readWorkerModelWaitStall(dispatchId)).toBeDefined()
 
-  // Narrowing the pane wraps the same reply text onto two rows without new model output.
+  // Narrowing the pane hard-wraps an identifier onto two rows without new model output.
   cols = 24
   headlessState.outputSequence = 11
-  screen.splice(0, 1, '⏺ Reading the config', 'file carefully')
+  screen.splice(0, 1, '⏺ Reading the con', 'fig file carefully')
+  expect(readWorkerModelWaitStall(dispatchId)).toBeDefined()
+
+  // Growing the pane taller reveals an older line at the top without new model output.
+  rows = 50
+  headlessState.outputSequence = 12
+  screen.unshift('⏺ Earlier tool summary')
   expect(readWorkerModelWaitStall(dispatchId)).toBeDefined()
 
   // New reply text clears the stall immediately.
-  headlessState.outputSequence = 12
-  screen.splice(2, 0, '⏺ Port is 8080')
+  headlessState.outputSequence = 13
+  screen.splice(3, 0, '⏺ Port is 8080')
   expect(readWorkerModelWaitStall(dispatchId)).toBeUndefined()
 })
