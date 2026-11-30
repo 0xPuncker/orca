@@ -15,7 +15,14 @@ import {
 } from '../bot-conversation-acts-for'
 import { getStructuredAgentSessionHost } from '../../native-chat/agent-session-wire/host/structured-agent-session-registry'
 import { resolveStructuredWorkerIdentityForSession } from '../../runtime/orchestration/terminal-authority/structured-sessions/structured-worker-authority'
-import { botHomeTabPerson, HOST_STATE_PERSON, type NewChatTabPerson } from './teammate-rules'
+import {
+  botHomeTabPerson,
+  HOST_STATE_PERSON,
+  isTeammateTabList,
+  tabListTeammate,
+  type NewChatTabPerson,
+  type TabTeammate
+} from './teammate-rules'
 
 /** The Home of a shared agent (one with a teammate's usable share) a workspace is, if any. */
 export function sharedHomeAgent(worktreeId: string, bots: readonly Bot[]): Bot | undefined {
@@ -60,7 +67,9 @@ export function chatPersonOf(
     getStructuredAgentSessionHost()?.deps.store.getConversation(sessionId)?.location.workspaceId
   const home = bots.find((bot) => folderWorkspaceKey(bot.folderWorkspaceId) === workspaceId)
   const of = home ? botHomeOfChat(sources, home, sessionId) : 'owner'
-  const tab = home ? botHomeTabPerson(home.id, of) : HOST_STATE_PERSON
+  const tab = home
+    ? (listedTabPerson(sources, home, sessionId) ?? botHomeTabPerson(home.id, of))
+    : HOST_STATE_PERSON
   if (of !== 'owner') {
     return { starter: botHomeKey(of), tab }
   }
@@ -81,6 +90,21 @@ export function chatTabPersonOf(
   sessionId: string
 ): NewChatTabPerson {
   return chatPersonOf(sources, bots, sessionId).tab
+}
+
+/** The teammate whose own tab a chat in `worktreeId` is, as the Resource Manager groups its process;
+ *  null for the owner's and for any chat outside a shared agent's Home, read without its records. */
+export function chatTeammateOf(
+  sources: BotConversationActsForSources,
+  bots: readonly Bot[],
+  sessionId: string,
+  worktreeId: string
+): TabTeammate | null {
+  if (!sharedHomeAgent(worktreeId, bots)) {
+    return null
+  }
+  const tab = chatTabPersonOf(sources, bots, sessionId)
+  return tab !== 'no-one' && isTeammateTabList(tab) ? tabListTeammate(tab) : null
 }
 
 /** The tab a worker a Dispatch started takes in `agent`'s Home: the starter's own list there, the
@@ -108,4 +132,24 @@ function starterHomeOf(starter: string): BotHomeOf {
     return 'owner'
   }
   return { accountId: starter.startsWith('account:') ? starter.slice('account:'.length) : '' }
+}
+
+/** The teammate's list a chat was made in by someone it does not act for (the owner viewing their
+ *  workspace, `listHolder`): theirs while they may have a Home, else no one's, never the owner's. */
+function listedTabPerson(
+  sources: BotConversationActsForSources,
+  home: Pick<Bot, 'id' | 'shares'>,
+  sessionId: string
+): NewChatTabPerson | undefined {
+  const holder = readBotConversationActsFor(
+    sources,
+    createChatOrcaSessionIdResolver()(sessionId)
+  )?.listHolder
+  if (holder === undefined) {
+    return undefined
+  }
+  const teammate = isTeammateTabList(holder) ? tabListTeammate(holder) : null
+  return teammate?.botId === home.id && botHomeOpenable(home, teammate)
+    ? botHomeTabPerson(home.id, teammate)
+    : 'no-one'
 }

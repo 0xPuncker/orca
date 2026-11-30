@@ -10,6 +10,11 @@ import {
   parsePersonWorkspaceKey
 } from '../../../../shared/workspace/identity/person-workspace-key'
 import { TEAMMATE_HOMES_SESSION_PARTITION } from '../../../../shared/workspace-session/teammate-homes-session-partition'
+import {
+  WORKSPACE_SESSION_FIELD_OWNERSHIP,
+  type WorkspaceSessionFieldOwnership
+} from '../../../../shared/workspace-session/workspace-session-host-field-ownership'
+import type { WorkspaceSessionState } from '../../../../shared/workspace-session/workspace-session-state-types'
 import { isTeammatePty, ptyWorkspaceOf } from '../../terminal/records/pty-audience'
 import { botShareUsable } from '../../../../shared/bots/bot-team-shares'
 import type { RuntimeMobileSessionTabsResult } from '../../../../shared/remote-runtime/session-graph/runtime-session-contracts'
@@ -80,9 +85,15 @@ export abstract class OrcaRuntimeWithTeammateWorkspaceFrame extends OrcaRuntimeW
     includeAgentSenders = true
   ): RuntimeMobileSessionTabsResult {
     this.hydrateHeadlessMobileSessionTabsFromWorkspaceSession(list)
+    const existing = this.mobileSessionTabsByWorktree.get(list)
+    if (!existing && !this.teammateListHeldTabs(list) && this.teammateStillShared(list)) {
+      // Home has not opened yet (still opening or failed to open): answer unpublished so the
+      // teammate's desktop never seeds an unwanted first terminal into an empty frame.
+      return this.emptyMobileSessionTabsResult(list, null, includeAgentSenders)
+    }
     // Read empty, it is published empty, so its first tab moves it to a new version, not a new list.
     const snapshot =
-      this.mobileSessionTabsByWorktree.get(list) ??
+      existing ??
       this.storeMobileSessionSnapshot(list, {
         ...this.emptyMobileSessionTabsResult(list, 0, false),
         publicationEpoch: `headless:${Date.now().toString(36)}`
@@ -175,8 +186,7 @@ export abstract class OrcaRuntimeWithTeammateWorkspaceFrame extends OrcaRuntimeW
       [
         ...this.mobileSessionTabsByWorktree.keys(),
         ...[...ptyIds].map(filed),
-        ...Object.keys(saved?.unifiedTabs ?? {}),
-        ...Object.keys(saved?.tabsByWorktree ?? {})
+        ...savedWorkspaceIds(saved)
       ].filter((key): key is string => isPersonWorkspaceKey(key))
     )
     for (const key of keys) {
@@ -311,4 +321,18 @@ export abstract class OrcaRuntimeWithTeammateWorkspaceFrame extends OrcaRuntimeW
       ? this.personChatTabs.closeTeammateTab(holder, named, tabId, options)
       : super.closeMobileSessionTab(`id:${list}`, tabId, options)
   }
+}
+
+/** Every workspace a saved session holds anything for, in any field kept by workspace. */
+function savedWorkspaceIds(saved: Partial<WorkspaceSessionState> | undefined): string[] {
+  const ownership: Readonly<Record<string, WorkspaceSessionFieldOwnership>> =
+    WORKSPACE_SESSION_FIELD_OWNERSHIP
+  return Object.entries(saved ?? {}).flatMap(([field, value]: [string, unknown]) => {
+    if (ownership[field] === 'worktreeKeyed' && value && typeof value === 'object') {
+      return Object.keys(value)
+    }
+    return ownership[field] === 'worktreeArray' && Array.isArray(value)
+      ? value.filter((id): id is string => typeof id === 'string')
+      : []
+  })
 }
