@@ -1,4 +1,4 @@
-import { useState, useSyncExternalStore } from 'react'
+import { useState } from 'react'
 import { useTranslate } from '@/i18n/use-translate'
 import { useAppStore } from '@/store'
 import { useAppStateValue } from '@/store/retained-views/app-state-view'
@@ -24,8 +24,7 @@ import { useCodexHistoryDiskUsage } from './use-codex-history-disk-usage'
 import { matchesSettingsSearch } from '../../search/settings-search'
 import {
   clearDeleteAgentHistoryTurnOn,
-  isDeleteAgentHistoryTurnOnPending,
-  subscribeDeleteAgentHistoryTurnOn
+  isDeleteAgentHistoryTurnOnPending
 } from './delete-agent-history-turn-on-request'
 
 /** The host that owns the workspaces deletes their chat history, so the switch reads and writes that host. */
@@ -55,15 +54,14 @@ export function DeleteAgentHistoryWithWorkspaceSetting({
   const query = useAppStateValue((state) => state.settingsSearchQuery)
   // The row stays mounted while search hides it, so the size is read only when it can be seen.
   const diskUsage = useCodexHistoryDiskUsage(hostScope.target, matchesSettingsSearch(query, search))
-  const [confirming, setConfirming] = useState(false)
+  // Why: the notice's Turn on opens Settings here, so this machine's switch asks first, as a click on it does.
+  const [confirming, setConfirming] = useState(
+    () =>
+      hostScope.target.kind === 'local' &&
+      settings.deleteChatHistoryWithWorkspace !== true &&
+      isDeleteAgentHistoryTurnOnPending()
+  )
   const enabled = setting.state === 'ready' && setting.value
-  // Why: the notice's Turn on lands here so this machine's switch asks first, as a click on it does.
-  const turnOnRequested =
-    useSyncExternalStore(subscribeDeleteAgentHistoryTurnOn, isDeleteAgentHistoryTurnOnPending) &&
-    hostScope.target.kind === 'local' &&
-    setting.state === 'ready' &&
-    !setting.value
-  const dialogOpen = confirming || turnOnRequested
   const closeDialog = (): void => {
     setConfirming(false)
     clearDeleteAgentHistoryTurnOn()
@@ -142,7 +140,7 @@ export function DeleteAgentHistoryWithWorkspaceSetting({
         />
       </SearchableSetting>
       <Dialog
-        open={dialogOpen}
+        open={confirming}
         onOpenChange={(open) => (open ? setConfirming(true) : closeDialog())}
       >
         <DialogContent surface="security">
