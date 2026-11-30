@@ -28,6 +28,10 @@ export function readCodexHistoryForNotice(
   settings: Pick<GlobalSettings, 'codexSessionSourceHome'>,
   windowId: number
 ): Promise<CodexHistoryDiskUsage | null> {
+  // Why: Windows lists each folder whole, so the walk's budget can't bound an unasked reading.
+  if (process.platform === 'win32') {
+    return Promise.resolve(null)
+  }
   if (
     largeReading &&
     largeReading.generation === codexHistoryDiskUsageGeneration() &&

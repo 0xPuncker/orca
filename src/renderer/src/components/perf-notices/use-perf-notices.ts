@@ -1,5 +1,6 @@
 import { useEffect } from 'react'
 import { useAppStore } from '@/store/index'
+import { isWindowsDesktopClient } from '@/lib/files/os-open/windows-path-access'
 import { isPairedWebClientWindow } from '@/app-shell/chrome/desktop-window-chrome'
 import {
   isPresenceConfirmed,
@@ -76,7 +77,10 @@ async function nextNotice(
       return { id: 'hidden-browser-tabs', count, hours }
     }
   }
+  // Why: Windows lists each history folder whole (opendir there can crash, #50875), so the walk's
+  // budget can't bound it; the setting stays in Settings, but nothing walks history unasked.
   if (
+    !isWindowsDesktopClient() &&
     useAppStore.getState().settings?.deleteChatHistoryWithWorkspace !== true &&
     mayShow('codex-history', now)
   ) {
