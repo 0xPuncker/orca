@@ -1782,6 +1782,8 @@
         "lastFailed": "didn’t finish",
         "needsTimes": "Pick valid times to start looking around.",
         "missedToken": "Missed",
+        "repeatMissedToken": "Keeps missing",
+        "repeatFailedToken": "Keeps failing",
         "zoneUnreadable": "The saved time zone \"{{saved}}\" can’t be read on {{where}}, so times follow its clock ({{zone}}) until you pick one."
       },
       "tools": {

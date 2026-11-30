@@ -241,3 +241,56 @@ it('a list too close to save stays the shown draft when a newer schedule is save
     indicator: screen.getByText(/^(Saved|Not saved)$/).textContent
   }).toEqual({ times: ['12:00', '16:00'], shown: ['9', '10'], indicator: 'Not saved' })
 })
+
+// What Settings shows when it closes is what stays saved: a draft a save already took (even one the
+// host refused) gives way to a newer schedule, while typed rows stay the owner's draft and save.
+it.each<[string, boolean, boolean, { shown: string[]; indicator: string; times: string[] }]>([
+  [
+    'a refused save',
+    true,
+    false,
+    { shown: ['10', '4'], indicator: 'Saved', times: ['10:00', '16:00'] }
+  ],
+  [
+    'a refused save, reopened',
+    true,
+    true,
+    { shown: ['10', '4'], indicator: 'Saved', times: ['10:00', '16:00'] }
+  ],
+  [
+    'a typed hour, reopened',
+    false,
+    true,
+    { shown: ['7', '2'], indicator: 'Not saved', times: ['07:30', '14:00'] }
+  ],
+  [
+    'a typed hour',
+    false,
+    false,
+    { shown: ['7', '2'], indicator: 'Not saved', times: ['07:30', '14:00'] }
+  ]
+])(
+  'a newer saved schedule meets %s, then Settings closes',
+  async (_name, blur, reopen, expected) => {
+    const settings = live(base.lookAround!)
+    settings.render()
+    const hour = screen.getAllByRole('textbox', { name: 'Hour' })[0]!
+    fireEvent.focusIn(hour)
+    fireEvent.change(hour, { target: { value: '7' } })
+    if (blur) {
+      // The host can't be reached for the save on blur; it can by the time Settings closes.
+      mocks.probe.mockResolvedValueOnce(false)
+      await act(async () => fireEvent.focusOut(hour))
+    }
+    if (reopen) {
+      const toggle = () => screen.getByRole('switch', { name: 'Look around' })
+      await act(async () => fireEvent.click(toggle()))
+      await act(async () => fireEvent.click(toggle()))
+    }
+    settings.external({ times: ['10:00', '16:00'] })
+    const shown = { shown: hours(), indicator: screen.getByText(/^(Saved|Not saved)$/).textContent }
+    settings.close()
+    await act(async () => {})
+    expect({ ...shown, times: settings.saved().times }).toEqual(expected)
+  }
+)

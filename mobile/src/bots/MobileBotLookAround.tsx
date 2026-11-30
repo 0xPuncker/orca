@@ -23,7 +23,8 @@ import type { SheetBot } from './bot-sheet-operations'
 import { lookedWhen } from './bot-up-next-copy'
 import { lookAroundScheduleText } from '../../../src/shared/bots/bot-look-around-times'
 import { SettingsNote, SettingsSection } from '../settings/settings-screen-frame'
-import { optionStyles } from './mobile-bot-option-styles'
+import { optionStylesSheet } from './mobile-bot-option-styles'
+import { useThemedStyles } from '../theme/themed-styles'
 
 export type LookAroundPage = 'every' | 'focus'
 
@@ -41,6 +42,7 @@ export function MobileLookAroundSection(props: {
 }) {
   const t = useMobileTranslation()
   const intlLocale = intlLocaleFor(useMobileUiLocale())
+  const optionStyles = useThemedStyles(optionStylesSheet)
   const setting = botLookAround(props.bot)
   const state = props.upNext?.state
   const lastLookedAt = state?.lastLookedAt

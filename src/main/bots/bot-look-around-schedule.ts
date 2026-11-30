@@ -275,9 +275,16 @@ export function lookAroundDecision(
     }
     const run = taken(at)
     if (!run) {
+      // A try cut short just before it holds it to its retry, as `due` does; one whose retry comes
+      // after its catch-up ends never runs, so Next look is a later slot.
+      const starts = Math.max(at, retryAt(setting, state.runs, at))
+      if (starts >= catchUpEnds(setting, at)) {
+        after = at
+        continue
+      }
       return {
         due,
-        next: { at, ...(skipped ? { skipped } : {}) },
+        next: { at: starts, ...(skipped ? { skipped } : {}) },
         ...(missedAt ? { missedAt } : {})
       }
     }

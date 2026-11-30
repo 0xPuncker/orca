@@ -55,6 +55,8 @@ import { useLookAroundEdit } from './use-look-around-edit'
 
 const CUSTOM = 'custom'
 
+type TimesDraft = { times: string[]; sent: boolean }
+
 function isPreset(value: string): value is LookAroundPreset {
   return LOOK_AROUND_PRESETS.some((choice) => choice === value)
 }
@@ -80,8 +82,10 @@ export function BotLookAroundSection({
   const hostLabel = useBotHostLabel(bot.hostId)
   const [focus, setFocus] = useState(setting.focus)
   const [savedFocus, setSavedFocus] = useState(setting.focus)
-  const [draftTimes, setDraftTimes] = useState<string[] | null>(null)
-  const latestDraft = useRef<string[] | null>(null)
+  // Unsaved Custom times, `sent` once handed to a save: a newer save from elsewhere then replaces
+  // them, as it replaces the shown rows, so closing can't write them over it.
+  const [draft, setDraft] = useState<TimesDraft | null>(null)
+  const latestDraft = useRef<TimesDraft | null>(null)
   const { change, heldEdit, asking, answerZone, dismissZone } = useLookAroundEdit(
     bot,
     update,
@@ -89,18 +93,26 @@ export function BotLookAroundSection({
     readError
   )
   const [savedTimes, setSavedTimes] = useState(setting.times)
-  // The draft a save acknowledged: close never sends it again, so a later save from elsewhere wins.
-  const [ackedDraft, setAckedDraft] = useState<string[] | null>(null)
-  const changeDraft = (draft: string[] | null): void => {
-    latestDraft.current = draft
-    setDraftTimes(draft)
+  // The draft a landed save acknowledged or replaced: close never sends it again, so a later save
+  // from elsewhere wins. A sent draft no save has landed since is tried again on close.
+  const [clearedDraft, setClearedDraft] = useState<TimesDraft | null>(null)
+  const keepDraft = (next: TimesDraft | null): void => {
+    latestDraft.current = next
+    setDraft(next)
+  }
+  const changeDraft = (times: string[] | null): void => keepDraft(times && { times, sent: false })
+  const saveTimes = (times: string[]): void => {
+    if (latestDraft.current?.times === times) {
+      keepDraft({ times, sent: true })
+    }
+    change({ times })
   }
   if (setting.times !== savedTimes && !sameTimes(setting.times ?? [], savedTimes)) {
-    // A save landed. One matching the draft acknowledges it.
+    // A save landed: it acknowledges a matching draft, and replaces one already sent.
     setSavedTimes(setting.times)
-    if (draftTimes && sameTimes(draftTimes, setting.times)) {
-      setDraftTimes(null)
-      setAckedDraft(draftTimes)
+    if (draft && (draft.sent || sameTimes(draft.times, setting.times))) {
+      setDraft(null)
+      setClearedDraft(draft)
     }
   }
   if (setting.focus !== savedFocus) {
@@ -112,17 +124,16 @@ export function BotLookAroundSection({
   }
   const hostZone = status?.upNext.hostTimeZone
   const typedFocus = focus.trim()
-  const unsavedTimes =
-    draftTimes !== null && !sameTimes(draftTimes, setting.times) ? draftTimes : null
+  const unsavedTimes = draft !== null && !sameTimes(draft.times, setting.times) ? draft : null
   const shown = { ...setting, ...heldEdit }
   useSaveOnClose(() => {
     if (typedFocus !== setting.focus) {
       change({ focus: typedFocus })
     }
-    const times = latestDraft.current
+    const pending = latestDraft.current
+    const times = pending && pending !== clearedDraft ? pending.times : null
     if (
       times &&
-      times !== ackedDraft &&
       !sameTimes(times, setting.times) &&
       shown.every === CUSTOM &&
       !heldEdit &&
@@ -270,8 +281,8 @@ export function BotLookAroundSection({
           {shown.every === CUSTOM ? (
             <BotLookAroundTimes
               saved={shown.times ?? []}
-              initialDraft={draftTimes}
-              onSave={(times) => change({ times })}
+              initialDraft={draft}
+              onSave={saveTimes}
               onDraftChange={changeDraft}
             />
           ) : null}

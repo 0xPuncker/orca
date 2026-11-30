@@ -94,7 +94,8 @@ export function BotLookAroundTimes({
   onDraftChange
 }: {
   saved: readonly string[]
-  initialDraft?: readonly string[] | null
+  /** Unsaved times from before it mounted; `sent` when a save already has them. */
+  initialDraft?: { times: readonly string[]; sent: boolean } | null
   /** A valid list, sorted by the host on save. */
   onSave: (times: string[]) => void
   /** The unsaved list, or null when it matches what's saved; for Next look's "not saved" and
@@ -103,7 +104,7 @@ export function BotLookAroundTimes({
 }): React.JSX.Element {
   const t = useTranslate()
   const [rows, setRows] = useState<Row[]>(() =>
-    (initialDraft ?? saved).map((time, key) => ({ key, time }))
+    (initialDraft?.times ?? saved).map((time, key) => ({ key, time }))
   )
   // Rows typed since the last render, tagged with the epoch they were typed in: rows from before a
   // newer save replaced the list are stale and never saved.
@@ -111,7 +112,9 @@ export function BotLookAroundTimes({
   const [epoch, setEpoch] = useState(0)
   // Rows that differ from what's saved and aren't being saved: typing (saved on blur), or a list
   // whose problem blocks its save. A retyped saved value is no edit.
-  const [edited, setEdited] = useState(false)
+  const [edited, setEdited] = useState(
+    () => initialDraft?.sent === false && !sameTimes(initialDraft.times, saved)
+  )
   const [lastSaved, setLastSaved] = useState(saved)
   const [focused, setFocused] = useState(false)
   const times = rows.map((row) => row.time)

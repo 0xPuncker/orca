@@ -127,7 +127,7 @@ describe('Look around hours', () => {
     expect(next(setting, limited, at(26, 16, 6))?.at).toBe(at(26, 16, 17))
   })
 
-  it('names the next slot as Next look when it comes before the retry of an owed one', () => {
+  it('names the next slot at its retry when a try cut short just before it holds it', () => {
     const limited = endRun(
       beginRun(armed(at(20, 9)), 'run-16', at(26, 19, 50)),
       'run-16',
@@ -137,7 +137,25 @@ describe('Look around hours', () => {
       false,
       { resetsAt: at(26, 19, 58) }
     )
-    expect(next(setting, limited, at(26, 19, 57))?.at).toBe(at(26, 20))
+    // The runner holds 20:00 until a quarter hour after the cut try ended; Next look says so.
+    expect(next(setting, limited, at(26, 19, 57))?.at).toBe(at(26, 20, 11))
+    expect(next(setting, limited, at(26, 20))?.at).toBe(at(26, 20, 11))
+    expect(lookAroundDueAt(setting, limited, at(26, 20, 5))).toBeNull()
+    expect(lookAroundDueAt(setting, limited, at(26, 20, 11))).toBe(at(26, 20))
+  })
+
+  it('skips a slot whose retry comes after its catch-up ends, as the runner never starts it', () => {
+    const late = custom(['23:55'])
+    const cut = endRun(
+      beginRun(armed(at(20, 9)), 'now-1', at(26, 23, 50)),
+      'now-1',
+      at(26, 23, 52),
+      'missed',
+      false,
+      true
+    )
+    expect(next(late, cut, at(26, 23, 53))?.at).toBe(at(27, 23, 55))
+    expect(lookAroundDueAt(late, cut, at(26, 23, 59))).toBeNull()
   })
 
   it('keeps a usage limit hold when a later look fails to start', () => {

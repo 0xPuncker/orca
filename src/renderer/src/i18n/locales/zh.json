@@ -1270,6 +1270,8 @@
         "lastFailed": "未完成",
         "needsTimes": "请选择有效的时间以开始巡视。",
         "missedToken": "已错过",
+        "repeatMissedToken": "屡次错过",
+        "repeatFailedToken": "屡次失败",
         "zoneUnreadable": "{{where}}无法识别已保存的时区“{{saved}}”，因此在你选择时区之前，时间将跟随其时钟（{{zone}}）。"
       },
       "tools": {

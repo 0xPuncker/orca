@@ -177,6 +177,12 @@ export function BotLookAroundStatus({
     const count = repeat.failed + repeat.missed
     notes.push(
       <span key="repeat" className="flex flex-wrap items-center gap-1.5">
+        {/* More than one miss, short of Look around turning itself off. */}
+        <LookStatusToken severity="warn">
+          {repeat.failed === 0
+            ? t('settings.bots.lookAround.repeatMissedToken', 'Keeps missing')
+            : t('settings.bots.lookAround.repeatFailedToken', 'Keeps failing')}
+        </LookStatusToken>
         {repeat.missed === 0
           ? t(
               'settings.bots.lookAround.repeatFailed',
