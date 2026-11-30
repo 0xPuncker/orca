@@ -4,18 +4,14 @@ import type { ResumeCandidate, ResumeFailure } from '../tree/native-chat-resume-
 
 export function createUnsentResumes() {
   const unsentResumes = new Map<string, number>()
-  /** Chats a reply said continued, by when: never offered again while the host still lists them. */
-  const continuedResumes = new Map<string, number>()
+  /** Chats a reply said continued: never offered again while the host still lists them. */
+  const continuedResumes = new Set<string>()
   const UNSENT_RESUME_REASON = 'agent_session_restart_request_failed'
 
   type HostAnswer = { candidates: readonly ResumeCandidate[]; failed: readonly ResumeFailure[] }
 
   function markUnsentResumes(sessionIds: readonly string[], failedAt: number): void {
     sessionIds.forEach((sessionId) => unsentResumes.set(sessionId, failedAt))
-  }
-
-  function markContinuedResumes(sessionIds: readonly string[], at: number): void {
-    sessionIds.forEach((sessionId) => continuedResumes.set(sessionId, at))
   }
 
   /** A reply's outcomes: what may have continued shows as unconfirmed, what continued is hidden.
@@ -29,7 +25,7 @@ export function createUnsentResumes() {
     const maybe = ids((outcome) => outcome === 'unknown' || outcome === 'pending')
     const done = ids((outcome) => outcome === 'continued')
     markUnsentResumes(maybe, at)
-    markContinuedResumes(done, at)
+    done.forEach((sessionId) => continuedResumes.add(sessionId))
     return maybe.length + done.length > 0
   }
 
@@ -47,60 +43,56 @@ export function createUnsentResumes() {
   }
 
   /**
-   * Shows the host's answer with this window's marks: a chat that may have continued reads as an
-   * unconfirmed failure, one that continued is hidden, whether the host lists it as an offer or as
-   * a failure. Marks outlive the run that set them, so a later run or a closed summary never offers
-   * such a chat again. A mark ends once the host no longer lists the chat; a fact the host recorded
-   * after it (a newer failure, or a chat cut again and offered anew) wins over it.
+   * Shows the host's answer with this window's marks: a chat that may have continued reads as one
+   * unconfirmed failure, and one that continued is hidden, whether the host lists it as an offer,
+   * a failure or both. A mark outlives the run that set it and holds until the host stops listing
+   * the chat, or the person explicitly retries or dismisses it; no clock is compared across hosts.
    */
   function withUnsentResumes<T extends HostAnswer>(answer: T): T {
-    const listed = new Set([...answer.candidates, ...answer.failed].map((row) => row.sessionId))
-    for (const marks of [unsentResumes, continuedResumes]) {
-      for (const sessionId of marks.keys()) {
-        if (!listed.has(sessionId)) {
-          marks.delete(sessionId)
-        }
+    if (unsentResumes.size === 0 && continuedResumes.size === 0) {
+      return answer
+    }
+    const listed = new Set<string>()
+    answer.candidates.forEach((row) => listed.add(row.sessionId))
+    answer.failed.forEach((row) => listed.add(row.sessionId))
+    for (const sessionId of unsentResumes.keys()) {
+      if (!listed.has(sessionId)) {
+        unsentResumes.delete(sessionId)
+      }
+    }
+    for (const sessionId of continuedResumes) {
+      if (!listed.has(sessionId)) {
+        continuedResumes.delete(sessionId)
       }
     }
     if (unsentResumes.size === 0 && continuedResumes.size === 0) {
       return answer
     }
-    const markedAt = (marks: ReadonlyMap<string, number>, sessionId: string, since: number) => {
-      const at = marks.get(sessionId)
-      return at !== undefined && since <= at ? at : undefined
-    }
-    const asUnsent = (row: ResumeCandidate, failedAt: number): ResumeFailure => ({
-      ...row,
-      failedAt,
-      outcome: 'unconfirmed',
-      reason: UNSENT_RESUME_REASON,
-      retryable: true
-    })
-    const offered = answer.candidates.filter(
-      (row) => markedAt(continuedResumes, row.sessionId, row.recordedAt) === undefined
-    )
-    const failed = answer.failed.flatMap((row) => {
-      if (markedAt(continuedResumes, row.sessionId, row.failedAt) !== undefined) {
-        return []
+    const marked = (row: { sessionId: string }) =>
+      unsentResumes.has(row.sessionId) || continuedResumes.has(row.sessionId)
+    // One row per unsent chat, built from its failure when the host filed one, else its offer.
+    const unsent = new Map<string, ResumeFailure>()
+    for (const row of [...answer.candidates, ...answer.failed]) {
+      const failedAt = unsentResumes.get(row.sessionId)
+      if (failedAt !== undefined && !continuedResumes.has(row.sessionId)) {
+        unsent.set(row.sessionId, {
+          ...row,
+          failedAt,
+          outcome: 'unconfirmed',
+          reason: UNSENT_RESUME_REASON,
+          retryable: true
+        })
       }
-      const at = markedAt(unsentResumes, row.sessionId, row.failedAt)
-      return [at === undefined ? row : asUnsent(row, at)]
-    })
-    const unsent = offered.flatMap((row) => {
-      const at = markedAt(unsentResumes, row.sessionId, row.recordedAt)
-      return at === undefined ? [] : [asUnsent(row, at)]
-    })
-    const moved = new Set(unsent.map((row) => row.sessionId))
+    }
     return {
       ...answer,
-      candidates: offered.filter((row) => !moved.has(row.sessionId)),
-      failed: [...failed, ...unsent]
+      candidates: answer.candidates.filter((row) => !marked(row)),
+      failed: [...answer.failed.filter((row) => !marked(row)), ...unsent.values()]
     }
   }
 
   return {
     markUnsentResumes,
-    markContinuedResumes,
     markSettledResumes,
     forgetUnsentResumes,
     withUnsentResumes

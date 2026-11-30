@@ -36,15 +36,22 @@ export function createRestartAnswerScope() {
     },
     /** Whether the occurrence still owes one authoritative re-read. */
     owed: (): boolean => owed,
-    /** A full host answer published while no resume ran: everything shown is current again. */
-    reconciled(): void {
-      owed = false
+    /** A full host answer published; with no resume running, everything shown is current again. */
+    reconciled(idle = true): void {
+      owed &&= !idle
     },
     /** The host's own answer as last published, before this window's local marks. */
     noteHostAnswer(answer: NativeChatRestartOffer): void {
       hostAnswer = answer
     },
     hostAnswer: (): NativeChatRestartOffer | null => hostAnswer,
+    /** Shows new local marks on the host's last answer. Before any answer there is nothing to
+     *  mark, and publishing the empty offer would drop the marks. */
+    republish(publish: (answer: NativeChatRestartOffer) => void): void {
+      if (hostAnswer !== null) {
+        publish(hostAnswer)
+      }
+    },
     answerFor(answer: NativeChatRestartOffer, selection: ReadonlySet<string>) {
       if (!owed || hostAnswer === null) {
         return answer

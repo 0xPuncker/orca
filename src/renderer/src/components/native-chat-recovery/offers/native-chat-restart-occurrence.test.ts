@@ -365,16 +365,26 @@ it('keeps a retried failure that may have continued out of Retry after its summa
   store.dispose()
 })
 
-it('offers a continued chat again only once the host records it cut anew', async () => {
-  const markedAt = 1_800_000_000_000
-  vi.useFakeTimers({ toFake: ['Date'] })
-  vi.setSystemTime(markedAt)
+it('keeps a continued chat hidden until the host stops listing it, then offers it if listed anew', async () => {
   const store = await occurrence()
   const first = store.continueNativeChatRestartOffer(['a'])
   replyTo.get('a')!(answered(['a']))
   await first
   closeSummary(store)
-  offered = [{ ...chat('a'), recordedAt: markedAt + 60_000 }, chat('b')]
+  // No clock is compared: while the host still lists a, as an offer or a failure, it stays hidden.
+  hostFailed = [refusal('a')]
+  await store.readNativeChatRestartOffer()
+  expect(store.getNativeChatRestartOffer().candidates.map((row) => row.sessionId)).toEqual([
+    'b',
+    'failed'
+  ])
+  expect(store.getNativeChatRestartOffer().failed).toEqual([])
+  expect(startRestartContinue(store, ['a'])).toBe('busy')
+  // Once the host stops listing it, the mark ends; a later offer of a is the host's new fact.
+  offered = [chat('b')]
+  hostFailed = []
+  await store.readNativeChatRestartOffer()
+  offered = [chat('a'), chat('b')]
   await store.readNativeChatRestartOffer()
   expect(store.getNativeChatRestartOffer().candidates.map((row) => row.sessionId)).toEqual([
     'a',
@@ -382,7 +392,40 @@ it('offers a continued chat again only once the host records it cut anew', async
   ])
   expect(startRestartContinue(store, ['a'])).toBe('accepted')
   store.dispose()
-  vi.useRealTimers()
+})
+
+it('shows a chat that may have continued as one unconfirmed row when the host lists it twice', async () => {
+  const store = await occurrence()
+  const first = store.continueNativeChatRestartOffer(['a'])
+  replyTo.get('a')!({
+    attempted: ['a'],
+    continued: [{ sessionId: 'a', outcome: 'pending' }],
+    skipped: new Set()
+  })
+  await first
+  // The host lists a as an offer and as an older retryable failure at once.
+  hostFailed = [refusal('a')]
+  await store.readNativeChatRestartOffer()
+  const shown = store.getNativeChatRestartOffer()
+  expect(shown.candidates.map((row) => row.sessionId)).toEqual(['b', 'failed'])
+  expect(shown.failed.map((row) => [row.sessionId, row.outcome])).toEqual([['a', 'unconfirmed']])
+  expect(startRestartContinue(store, ['a'])).toBe('busy')
+  store.dispose()
+})
+
+it("keeps a launch follow's unsent mark when it is lost before any host answer", async () => {
+  const { createNativeChatRestartOccurrence } = await import('./native-chat-restart-occurrence')
+  const store = createNativeChatRestartOccurrence({ kind: 'local' }, 'local', new Set())
+  const launch = store.continueNativeChatRestartOffer(['a'], 'launch', [chat('a')])
+  await vi.waitFor(() => expect(sent).toEqual([['a']]))
+  markUnsentTo.get('a')!(['a'], 5)
+  replyTo.get('a')!({ attempted: ['a'], continued: [], skipped: new Set() })
+  await launch
+  await store.readNativeChatRestartOffer()
+  expect(
+    store.getNativeChatRestartOffer().failed.map((row) => [row.sessionId, row.outcome])
+  ).toEqual([['a', 'unconfirmed']])
+  store.dispose()
 })
 
 it('never admits an offer the host also lists as a failure a retry cannot help', async () => {

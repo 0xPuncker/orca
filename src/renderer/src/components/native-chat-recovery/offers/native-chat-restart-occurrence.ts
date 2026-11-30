@@ -51,7 +51,6 @@ export function createNativeChatRestartOccurrence(
   const current = () => live
   let createdHere: Set<string> | null = null
   const unsent = createUnsentResumes()
-  const { forgetUnsentResumes, markUnsentResumes, withUnsentResumes } = unsent
   let offer: NativeChatRestartOffer = EMPTY
   /** Continue and dismiss calls, begun and settled; resumes of different chats overlap. Each ends by
    *  publishing the host's answer, which a re-read that raced it must neither pre-empt nor undo. */
@@ -88,7 +87,7 @@ export function createNativeChatRestartOccurrence(
     if (answer !== offer) {
       answerScope.noteHostAnswer(answer)
     }
-    const next = withUnsentResumes(restartOfferOnTarget(answer, target))
+    const next = unsent.withUnsentResumes(restartOfferOnTarget(answer, target))
     if (next.candidates.length + next.failed.length === 0) {
       createdHere = null
     }
@@ -169,9 +168,7 @@ export function createNativeChatRestartOccurrence(
     if (mayPublish()) {
       createdHere = ids
       publishAnswer({ candidates: read.candidates, failed: read.failed, listedAt: Date.now() })
-      if (turn.idle()) {
-        answerScope.reconciled()
-      }
+      answerScope.reconciled(turn.idle())
     }
     return mayPublish() ? read : { ...EMPTY, available: false }
   }
@@ -224,7 +221,7 @@ export function createNativeChatRestartOccurrence(
     }
     answerScope.began(!turn.idle())
     turn.begin()
-    forgetUnsentResumes(requested)
+    unsent.forgetUnsentResumes(requested)
     const selection = new Set(requested)
     const chats = took ?? requested.flatMap((sessionId) => rows.get(sessionId) ?? [])
     setRun(nextResumeRun(run, chats, Date.now(), startedBy))
@@ -246,8 +243,8 @@ export function createNativeChatRestartOccurrence(
         refresh: readNativeChatRestartOffer,
         failures: () => offer.failed,
         markUnsent: (ids, at) => {
-          markUnsentResumes(ids, at)
-          publishAnswer(answerScope.hostAnswer() ?? offer)
+          unsent.markUnsentResumes(ids, at)
+          answerScope.republish(publishAnswer)
         }
       })
     } finally {
@@ -259,7 +256,7 @@ export function createNativeChatRestartOccurrence(
       }
       // Outlives the run: a chat that continued, or may have, is never offered again.
       if (current() && unsent.markSettledResumes(outcomes.continued, Date.now())) {
-        publishAnswer(answerScope.hostAnswer() ?? offer)
+        answerScope.republish(publishAnswer)
       }
       if (!current() || !run?.inFlight) {
         runStatus.release()
@@ -302,7 +299,7 @@ export function createNativeChatRestartOccurrence(
         return
       }
       // Only a dismissal the host took ends the mark; a failed one leaves the chat shown as failed.
-      forgetUnsentResumes(sessionIds)
+      unsent.forgetUnsentResumes(sessionIds)
       if (result) {
         // A settled run's own outcomes would otherwise bring a dismissed refusal back as a row.
         if (run && !run.inFlight) {
