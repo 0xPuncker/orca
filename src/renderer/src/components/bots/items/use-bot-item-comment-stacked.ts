@@ -8,7 +8,7 @@ import { useEffect, useState, type RefObject } from 'react'
  *  `arrows` keeps the arrows their counter's width beside the text and gives them the free space below it.
  *  `height` sizes the editor: one row growing to six lines, then it scrolls. A short pane caps it (`cqh` is
  *  the item pane's height), so Activity and Send stay in view. `leads`: nothing sits above the text, so stacked
- *  text starts as far below the border as chat's composer text (card 8px + 2px = its 6px + 4px). */
+ *  text starts 2px lower, clear of the card's top edge. */
 export function useBotItemCommentStacked(
   draft: string,
   field: RefObject<HTMLDivElement | null>,

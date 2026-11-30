@@ -10,6 +10,7 @@ import { useTranslate } from '@/i18n/use-translate'
 import { cn } from '@/lib/class-names'
 import { useShortcutKeyComboDetails } from '@/lib/keyboard/useShortcutLabel'
 import { useKeepFloatingTerminalTriggerClear } from '../../floating-terminal/trigger/floating-terminal-trigger-keep-clear'
+import { BOT_ITEM_BOX_INSET } from './bot-item-gutter'
 
 export type BotItemStepDirection = 'previous' | 'next'
 
@@ -252,7 +253,8 @@ export function BotItemNavRow({
     <div
       ref={box}
       className={cn(
-        'mx-3 mt-auto mb-3 flex shrink-0 flex-col',
+        BOT_ITEM_BOX_INSET,
+        'mt-auto mb-3 flex shrink-0 flex-col',
         plain ? 'px-[13px] pt-1 pb-[13px]' : 'rounded-[10px] border border-border bg-background p-3'
       )}
     >
