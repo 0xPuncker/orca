@@ -111,7 +111,6 @@ export function useLookAroundEdit(
       return
     }
     if (askZone) {
-      // oxlint-disable-next-line react-doctor/no-adjust-state-on-prop-change -- The host response resolves a pending user edit.
       setHeld({ ...held, waitingForClock: false })
       return
     }
