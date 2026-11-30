@@ -30739,6 +30739,7 @@
         "commentLabel": "{{name}}, {{time}}",
         "replyingTo": "Replying to: {{question}}. Go to the question",
         "linked": "linked {{links}}",
+        "onPr": "on PR #{{number}}",
         "made": "added this item",
         "madeNeedsYou": "added this item as Needs you",
         "moved": "moved this to",
@@ -30856,7 +30857,7 @@
         "serverPr": "PR not shown for server work yet",
         "automation": "Automation",
         "automationOn": "Will wake the agent for this item",
-        "automationEnded": "Ended"
+        "watchingPr": "Watching PR #{{number}}"
       },
       "menu": {
         "waiting": "Waiting…"
@@ -31630,6 +31631,12 @@
     "itemNeedsYou": "Needs you",
     "accessContextExpires": "Access request · {{source}} · Expires in {{left}}",
     "toDo": "To do"
+  },
+  "orchestration": {
+    "progressNote": {
+      "earlierSuffix": "(earlier note)",
+      "fromSuffix": "(note from {{clock}})"
+    }
   },
   "statusBar": {
     "attention": {
