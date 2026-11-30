@@ -1231,6 +1231,7 @@
         "whyMissed": "Orca 未运行，或{{where}}处于睡眠状态。",
         "whyMissedLimit": "已达到用量上限，重置得太晚，这次巡视没能运行。",
         "whyMissedLimitRepeat": "用量上限让这些巡视没能运行。",
+        "whyUnrunLimit": "没能运行的那几次巡视是被用量上限挡住的。",
         "whyMissedEither": "Orca 未运行、{{where}}处于睡眠状态，或已达到用量上限。",
         "missed": "{{time}} 的巡视没有运行。",
         "repeatFailed": "{{time}} 的巡视在最近 {{of}} 个计划日中有 {{count}} 天失败。",

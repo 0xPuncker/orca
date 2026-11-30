@@ -1743,6 +1743,7 @@
         "whyMissed": "Orca wasn’t running or {{where}} was asleep.",
         "whyMissedLimit": "A usage limit was reached, and it reset too late for this look.",
         "whyMissedLimitRepeat": "A usage limit kept them from running.",
+        "whyUnrunLimit": "A usage limit held the ones that didn’t run.",
         "whyMissedEither": "Orca wasn’t running, {{where}} was asleep, or a usage limit was reached.",
         "missed": "The {{time}} look didn’t run.",
         "repeatFailed": "The {{time}} look failed on {{count}} of its last {{of}} scheduled days.",

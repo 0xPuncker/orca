@@ -252,16 +252,18 @@ export function lookAroundDecision(
     }
   }
   let after = Math.max(now, allowedFrom - 1)
-  // A slot a usage limit holds runs at its reset if its catch-up hasn't ended by then, as `owed`
-  // above lets it; before the reset Next look names the reset, not the slot after.
+  // A slot a usage limit holds starts at its reset, or once a cut try's retry waits, if its catch-up
+  // hasn't ended by then, as `owed` above lets it; until then Next look names that, not the slot after.
   const heldSlot = limitedUntil > after ? latestLookSlot(setting, limitedUntil) : null
+  const heldStarts =
+    heldSlot !== null ? Math.max(limitedUntil, retryAt(setting, state.runs, heldSlot)) : 0
   if (
     heldSlot !== null &&
     heldSlot > after &&
-    catchUpEnds(setting, heldSlot) > limitedUntil &&
+    catchUpEnds(setting, heldSlot) > heldStarts &&
     !taken(heldSlot)
   ) {
-    return { due, next: { at: limitedUntil }, ...(missedAt ? { missedAt } : {}) }
+    return { due, next: { at: heldStarts }, ...(missedAt ? { missedAt } : {}) }
   }
   after = Math.max(after, limitedUntil)
   let skipped: NonNullable<LookDecision['next']>['skipped']

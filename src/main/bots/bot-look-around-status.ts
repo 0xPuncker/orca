@@ -1,6 +1,7 @@
 // What clients say about a bot's looks beyond its suggestions: when the next one is and why, which
 // slot didn't run, whether the last ran late, and failures the owner should hear about.
 import type { BotLookAround, UpNextState } from '../../shared/bots/bot-look-around'
+import { missedRun } from './bot-background-run-history'
 import { failedLooksInARow, LOOK_FAILURES_TO_TURN_OFF } from './bot-look-around-failures'
 import { decidedBefore, heldByUsageLimit, lookAroundDecision } from './bot-look-around-schedule'
 import { recentSlotsByTime } from './bot-look-around-slots'
@@ -31,9 +32,13 @@ function repeatTrouble(
   if (state.armedAt === undefined) {
     return undefined
   }
+  // A look a usage limit or the host's sleep cut short didn't fail: its slot was tried again, and
+  // went by unrun (missed) if no try got through.
   const failed = new Set(
     state.runs.flatMap((run) =>
-      run.scheduledFor !== undefined && run.error !== undefined ? [run.scheduledFor] : []
+      run.scheduledFor !== undefined && run.error !== undefined && !missedRun(run)
+        ? [run.scheduledFor]
+        : []
     )
   )
   const missed = new Set(state.missedSlots ?? [])

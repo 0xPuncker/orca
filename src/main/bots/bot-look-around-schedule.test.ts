@@ -721,3 +721,107 @@ describe('Slot accounting', () => {
     expect(lookAroundDueAt(moved, cut, at(26, 16, 36))).toBe(at(26, 16, 30))
   })
 })
+
+describe('Repeat trouble from looks cut short', () => {
+  const eight = custom(['08:00'])
+  const slot = (day: number) => ({ scheduledFor: at(day, 8) })
+  // A scheduled 8:00 look a usage limit ended at 8:01, holding past the day; the slot then went by.
+  const limitedDay = (state: BotLookState, day: number) =>
+    withMissedSlot(
+      endRun(
+        beginRun(state, `run-${day}`, at(day, 8), slot(day)),
+        `run-${day}`,
+        at(day, 8, 1),
+        'unfinished',
+        true,
+        false,
+        { resetsAt: at(day + 1, 1) }
+      ),
+      at(day, 8)
+    )
+  const asleepDay = (state: BotLookState, day: number) =>
+    withMissedSlot(
+      endRun(
+        beginRun(state, `run-${day}`, at(day, 8), slot(day)),
+        `run-${day}`,
+        at(day, 8, 1),
+        'missed',
+        false,
+        true
+      ),
+      at(day, 8)
+    )
+  const failedDay = (state: BotLookState, day: number) =>
+    endRun(
+      beginRun(state, `run-${day}`, at(day, 8), slot(day)),
+      `run-${day}`,
+      at(day, 8, 5),
+      'boom'
+    )
+  const trouble = (state: BotLookState) =>
+    lookAroundScheduleState(eight, state, at(28, 7)).repeatTrouble
+
+  it('counts scheduled looks a usage limit cut as missed for the limit, not failed', () => {
+    const state = limitedDay(limitedDay(armed(at(26, 0)), 26), 27)
+    expect(trouble(state)).toEqual({
+      scheduledFor: at(27, 8),
+      failed: 0,
+      missed: 2,
+      limited: 2,
+      of: 2
+    })
+  })
+
+  it('counts scheduled looks the host slept through as missed, not failed', () => {
+    const state = asleepDay(asleepDay(armed(at(26, 0)), 26), 27)
+    expect(trouble(state)).toEqual({ scheduledFor: at(27, 8), failed: 0, missed: 2, of: 2 })
+  })
+
+  it('keeps a real failure apart from a limit-cut miss', () => {
+    const state = limitedDay(failedDay(armed(at(26, 0)), 26), 27)
+    expect(trouble(state)).toEqual({
+      scheduledFor: at(27, 8),
+      failed: 1,
+      missed: 1,
+      limited: 1,
+      of: 2
+    })
+  })
+})
+
+describe('Next look for a slot held by a usage limit and a cut try', () => {
+  it('names when the retry after the cut try ends, past the reset', () => {
+    // A Look now at 15:55 hit a usage limit at 15:59 that resets at 16:01; it stands in for 16:00,
+    // so 16:00 waits out the retry until 16:14.
+    const times = custom(['16:00', '20:00'])
+    const state = endRun(
+      beginRun(armed(at(20, 0)), 'now-1', at(26, 15, 55)),
+      'now-1',
+      at(26, 15, 59),
+      'unfinished',
+      true,
+      false,
+      { resetsAt: at(26, 16, 1) }
+    )
+    expect(next(times, state, at(26, 15, 59, 30))).toEqual({ at: at(26, 16, 14) })
+    expect(next(times, state, at(26, 16, 5))).toEqual({ at: at(26, 16, 14) })
+    expect(lookAroundDueAt(times, state, at(26, 16, 13))).toBeNull()
+    expect(lookAroundDueAt(times, state, at(26, 16, 14, 30))).toBe(at(26, 16))
+  })
+
+  it('names the next slot when the held one cannot start before its day ends', () => {
+    // Cut at 23:46 by a limit resetting at 23:52: the 15-minute retry runs past midnight.
+    const times = custom(['23:50'], { weekdaysOnly: false })
+    const state = endRun(
+      beginRun(armed(at(20, 0)), 'now-1', at(26, 23, 40)),
+      'now-1',
+      at(26, 23, 46),
+      'unfinished',
+      true,
+      false,
+      { resetsAt: at(26, 23, 52) }
+    )
+    expect(next(times, state, at(26, 23, 47))).toEqual({ at: at(27, 23, 50) })
+    expect(lookAroundDueAt(times, state, at(26, 23, 59))).toBeNull()
+  })
+})

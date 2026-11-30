@@ -138,15 +138,22 @@ export function BotLookAroundStatus({
     'Orca wasn’t running or {{where}} was asleep.',
     { where }
   )
+  // With failures in the count too, an all-usage-limit cause names only the looks that didn't run.
+  const allLimited = repeat?.limited !== undefined && repeat.limited >= repeat.missed
   const whyRepeatMissed = !repeat?.limited
     ? whyMissed
-    : repeat.limited >= repeat.missed
-      ? t('settings.bots.lookAround.whyMissedLimitRepeat', 'A usage limit kept them from running.')
-      : t(
-          'settings.bots.lookAround.whyMissedEither',
-          'Orca wasn’t running, {{where}} was asleep, or a usage limit was reached.',
-          { where }
-        )
+    : allLimited && repeat.failed > 0
+      ? t('settings.bots.lookAround.whyUnrunLimit', 'A usage limit held the ones that didn’t run.')
+      : allLimited
+        ? t(
+            'settings.bots.lookAround.whyMissedLimitRepeat',
+            'A usage limit kept them from running.'
+          )
+        : t(
+            'settings.bots.lookAround.whyMissedEither',
+            'Orca wasn’t running, {{where}} was asleep, or a usage limit was reached.',
+            { where }
+          )
   if (state.missedAt !== undefined && !repeat) {
     notes.push(
       <span key="missed" className="flex flex-wrap items-center gap-1.5">
@@ -182,11 +189,11 @@ export function BotLookAroundStatus({
                 'The {{time}} look didn’t run on {{count}} of its last {{of}} scheduled days.',
                 { time, count, of: repeat.of }
               )} ${whyRepeatMissed}`
-            : t(
+            : `${t(
                 'settings.bots.lookAround.repeatTrouble',
                 'The {{time}} look failed or didn’t run on {{count}} of its last {{of}} scheduled days.',
                 { time, count, of: repeat.of }
-              )}
+              )} ${whyRepeatMissed}`}
       </span>
     )
   }
