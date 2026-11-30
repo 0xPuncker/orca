@@ -15,12 +15,14 @@ import {
 import {
   createLookEditState,
   currentLookEdit,
+  lookEditPreflightBase,
   lookEditScheduleKey,
   lookEditState,
   noteSavedLookSetting,
   revalidateLookEdit,
   stageLookEdit,
-  withLookEditPreflight,
+  withLookEditSave,
+  writeLookEdit,
   type LookEditIntent,
   type LookEditState
 } from './look-around-edit-intent'
@@ -67,37 +69,51 @@ export function useLookAroundEdit(
 
   const save = useCallback(
     (next: LookAroundPatch, intent: LookEditIntent, state: LookEditState): void => {
-      const commit = (current: LookEditState = state): void => {
-        const kept = currentLookEdit(current, intent, next)
-        if (Object.values(kept).every((value) => value === undefined)) {
-          return
-        }
-        const schedule = kept.every !== undefined || kept.times !== undefined
-        void update({ lookAround: schedule ? { ...kept, editorTimeZone: viewerTimeZone() } : kept })
-      }
-      const custom =
-        next.times !== undefined || next.every === 'custom' || next.timezone !== undefined
-      if (!custom) {
-        commit()
-        return
-      }
-      const before = { savedSchedule: state.savedSchedule, savedTimezone: state.savedTimezone }
-      void withLookEditPreflight(
-        state,
-        () => probeLookAroundSetting(bot),
-        (current, live) => {
-          // The catalog can advance while the editor is closed.
+      void withLookEditSave(state, async (current) => {
+        const readCatalog = () => {
           const listed = readHostBots(bot.hostId).find((entry) => entry.id === bot.id)
           if (listed) {
             const saved = botLookAround(listed)
             noteSavedLookSetting(current, lookEditScheduleKey(saved), saved.timezone)
+            return saved
           }
-          revalidateLookEdit(current, before, live)
-          commit(current)
+          return undefined
         }
-      )
+        while (true) {
+          if (current.write) {
+            await current.write
+            continue
+          }
+          let saved = readCatalog() ?? botLookAround(bot)
+          let kept = currentLookEdit(current, intent, next)
+          if (kept.times !== undefined || kept.every === 'custom' || kept.timezone !== undefined) {
+            const before = lookEditPreflightBase(current)
+            const { writeSequence } = current
+            const live = await probeLookAroundSetting(bot)
+            if (!live) {
+              return
+            }
+            // An independent edit may have started a write during the probe.
+            if (current.writeSequence !== writeSequence) {
+              continue
+            }
+            readCatalog()
+            revalidateLookEdit(current, before, live)
+            saved = live
+            kept = currentLookEdit(current, intent, next)
+          }
+          if (Object.values(kept).some((value) => value !== undefined)) {
+            const schedule = kept.every !== undefined || kept.times !== undefined
+            const patch = schedule ? { ...kept, editorTimeZone: viewerTimeZone() } : kept
+            await writeLookEdit(current, saved, patch, hostZone, (lookAround) =>
+              update({ lookAround })
+            )
+          }
+          return
+        }
+      }).catch((error: unknown) => console.error('Failed to save Look around:', error))
     },
-    [bot, update]
+    [bot, hostZone, update]
   )
 
   // A completed host read or committed zone releases the pending schedule edit.

@@ -4,7 +4,11 @@
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { useState, useSyncExternalStore, type ReactNode } from 'react'
 import { afterEach, beforeEach, expect, it, vi, type Mock } from 'vitest'
-import { patchLookAround, type BotLookAround } from '../../../../../shared/bots/bot-look-around'
+import {
+  botLookAround,
+  patchLookAround,
+  type BotLookAround
+} from '../../../../../shared/bots/bot-look-around'
 import type { BotUpdateParams } from '../../../../../shared/rpc-contract/bots-params'
 import type * as LookAroundCopy from '@/components/bots/bot-look-around-copy'
 import type * as LookAroundStatusModule from '@/components/bots/use-look-around-status'
@@ -81,15 +85,25 @@ const hostStatus = (setting: BotLookAround): LookAroundStatus => ({
 })
 
 /** Settings bound to a live saved bot: our saves and saves from elsewhere both reach the editor. */
-function live(initial: BotLookAround) {
+function live(initial: BotLookAround, hostTimeZone = 'UTC') {
   let saved = initial
-  const publish = (): void => publishBots([{ ...base, lookAround: saved }])
+  let nextPersist: Promise<(() => void) | undefined> | undefined
+  const publish = (setting = saved): void => publishBots([{ ...base, lookAround: setting }])
   mocks.probe.mockImplementation(async () => hostStatus(saved))
   publish()
   const update = vi.fn(async ({ lookAround }: BotUpdateParams['updates']) => {
-    saved = patchLookAround(saved, lookAround ?? {}, 0, 'UTC')
+    const patch = lookAround ?? {}
+    const delay = nextPersist
+    nextPersist = undefined
+    if (delay) {
+      publish(patchLookAround(saved, patch, 0))
+    }
+    const afterPersist = delay ? await delay : undefined
+    saved = patchLookAround(saved, patch, 0, hostTimeZone)
+    const bot = { ...base, lookAround: saved }
     publish()
-    return null
+    afterPersist?.()
+    return bot
   })
   function Settings(): React.JSX.Element | null {
     const [bot] = useSyncExternalStore(subscribeToBotChanges, readBots)
@@ -104,6 +118,11 @@ function live(initial: BotLookAround) {
   return {
     update,
     saved: () => saved,
+    delayNext: () => {
+      const persist = Promise.withResolvers<(() => void) | undefined>()
+      nextPersist = persist.promise
+      return (afterPersist?: () => void) => act(async () => persist.resolve(afterPersist))
+    },
     render: () => render(<Settings />),
     /** A save from elsewhere (the bot, another client). */
     external: (next: Partial<BotLookAround>, refreshCatalog = true) =>
@@ -227,6 +246,97 @@ function editFirstHour(): void {
   fireEvent.change(hour, { target: { value: '7' } })
   act(() => hour.blur())
 }
+
+function chooseZone(timezone: string): void {
+  fireEvent.click(screen.getByRole('button', { name: 'Change' }))
+  fireEvent.change(screen.getAllByRole('combobox')[1]!, { target: { value: timezone } })
+}
+
+it('saves seeded Custom times after an in-flight preset persists', async () => {
+  const settings = live({ ...botLookAround(base), every: 'twice-daily', times: undefined })
+  const persist = settings.delayNext()
+  settings.render()
+  fireEvent.change(screen.getByRole('combobox'), { target: { value: 'mornings' } })
+  fireEvent.change(screen.getByRole('combobox'), { target: { value: 'custom' } })
+  await act(async () => {})
+  expect(settings.saved().every).toBe('twice-daily')
+
+  await persist()
+
+  expect(settings.saved()).toMatchObject({ every: 'custom', times: ['08:00'] })
+  expect(settings.update).toHaveBeenLastCalledWith({
+    lookAround: { times: ['08:00'], editorTimeZone: 'America/Los_Angeles' }
+  })
+})
+
+it('saves a Remove that follows an in-flight Add', async () => {
+  const settings = live(botLookAround(base))
+  const persist = settings.delayNext()
+  settings.render()
+  await act(async () => fireEvent.click(screen.getByRole('button', { name: '+ Add time' })))
+  fireEvent.click(screen.getAllByRole('button', { name: /^Remove/ })[1]!)
+  await act(async () => {})
+  expect(settings.saved().times).toEqual(['09:30', '14:00'])
+
+  await persist()
+
+  expect(settings.saved().times).toEqual(['09:30', '15:00'])
+  expect(settings.update).toHaveBeenLastCalledWith({
+    lookAround: { times: ['09:30', '15:00'], editorTimeZone: 'America/Los_Angeles' }
+  })
+})
+
+it('saves the second timezone choice after the first persists', async () => {
+  const settings = live(botLookAround(base))
+  const persist = settings.delayNext()
+  settings.render()
+  chooseZone('America/Los_Angeles')
+  await act(async () => {})
+  chooseZone('Asia/Tokyo')
+  await act(async () => {})
+  expect(settings.saved().timezone).toBe('UTC')
+
+  await persist()
+
+  expect(settings.saved().timezone).toBe('Asia/Tokyo')
+  expect(settings.update).toHaveBeenLastCalledWith({ lookAround: { timezone: 'Asia/Tokyo' } })
+})
+
+it('saves an explicit timezone chosen while the host is stamping a schedule', async () => {
+  const initial = { ...botLookAround(base), timezone: undefined }
+  mocks.status = {
+    setting: initial,
+    upNext: { running: false, seenAt: 0, hostTimeZone: 'America/Los_Angeles' }
+  }
+  const settings = live(initial, 'America/Los_Angeles')
+  const persist = settings.delayNext()
+  settings.render()
+  fireEvent.change(screen.getByRole('combobox'), { target: { value: 'mornings' } })
+  expect(readBots()[0]?.lookAround?.timezone).toBeUndefined()
+  const preflight = Promise.withResolvers<LookAroundStatus>()
+  mocks.probe.mockReturnValueOnce(preflight.promise)
+  chooseZone('Asia/Tokyo')
+
+  await persist()
+  expect(settings.saved().timezone).toBe('America/Los_Angeles')
+  await act(async () => preflight.resolve(hostStatus(settings.saved())))
+
+  expect(settings.saved()).toMatchObject({ every: 'mornings', timezone: 'Asia/Tokyo' })
+  expect(settings.update).toHaveBeenLastCalledWith({ lookAround: { timezone: 'Asia/Tokyo' } })
+})
+
+it('keeps an external schedule saved between a local preset and its queued Custom edit', async () => {
+  const settings = live({ ...botLookAround(base), every: 'twice-daily', times: undefined })
+  const persist = settings.delayNext()
+  settings.render()
+  fireEvent.change(screen.getByRole('combobox'), { target: { value: 'mornings' } })
+  fireEvent.change(screen.getByRole('combobox'), { target: { value: 'custom' } })
+
+  await persist(() => settings.external({ every: 'custom', times: ['10:00', '16:00'] }, false))
+
+  expect(settings.saved()).toMatchObject({ every: 'custom', times: ['10:00', '16:00'] })
+  expect(settings.update).toHaveBeenCalledTimes(1)
+})
 
 it.each(['stay open', 'close after the external save', 'close before the external save'])(
   'keeps an external schedule when a pending save succeeds and we %s',
