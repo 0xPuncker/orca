@@ -109,7 +109,8 @@ export function BotLookAroundTimes({
   // newer save replaced the list are stale and never saved.
   const pendingRows = useRef<{ epoch: number; rows: Row[] } | null>(null)
   const [epoch, setEpoch] = useState(0)
-  // Typed but not saved yet: Add and Remove save at once, typing on blur.
+  // Rows that differ from what's saved and aren't being saved: typing (saved on blur), or a list
+  // whose problem blocks its save. A retyped saved value is no edit.
   const [edited, setEdited] = useState(false)
   const [lastSaved, setLastSaved] = useState(saved)
   const [focused, setFocused] = useState(false)
@@ -117,9 +118,11 @@ export function BotLookAroundTimes({
   if (!sameTimes(saved, lastSaved)) {
     // Our own save sorted keeps the typed order while the list has focus. A save from elsewhere (the
     // bot, asked in chat) replaces rows that are already saved, so tabbing out can't write them over
-    // it; rows with unsaved typing stay the owner's draft, as closing would save them.
+    // it; edited rows stay the owner's draft, still shown as not saved, as closing would save them.
     setLastSaved(saved)
-    if (!focused || (!edited && !sameTimes(saved, times))) {
+    if (edited && sameTimes(saved, times)) {
+      setEdited(false)
+    } else if (!edited && (!focused || !sameTimes(saved, times))) {
       const base = nextRowKey(rows)
       setRows(saved.map((time, index) => ({ key: base + index, time })))
       setEpoch(epoch + 1)
@@ -130,19 +133,21 @@ export function BotLookAroundTimes({
     pendingRows.current?.epoch === epoch ? pendingRows.current.rows : rows
 
   const commit = (next: Row[]): void => {
-    setEdited(false)
     const list = next.map((row) => row.time)
     const unsaved = !sameTimes(list, saved)
+    const blocked = unsaved && lookAroundTimesProblem(list) !== null
+    setEdited(blocked)
     onDraftChange(unsaved ? list : null)
-    if (unsaved && !lookAroundTimesProblem(list)) {
+    if (unsaved && !blocked) {
       onSave(list)
     }
   }
   const draft = (next: Row[]): void => {
     pendingRows.current = { epoch, rows: next }
-    setEdited(true)
     const list = next.map((row) => row.time)
-    onDraftChange(sameTimes(list, saved) ? null : list)
+    const unsaved = !sameTimes(list, saved)
+    setEdited(unsaved)
+    onDraftChange(unsaved ? list : null)
   }
   const change = (next: Row[], save: boolean): void => {
     draft(next)

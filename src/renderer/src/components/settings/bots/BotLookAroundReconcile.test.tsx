@@ -206,3 +206,38 @@ it.each<[string, () => HTMLElement, string[]]>([
     }).toEqual({ writes: [], times: ['10:00', '16:00'], shown: ['10', '4'] })
   }
 )
+
+const hours = (): string[] =>
+  screen.getAllByRole<HTMLInputElement>('textbox', { name: 'Hour' }).map((field) => field.value)
+
+it('a newer saved schedule survives tabbing out after retyping a saved hour', async () => {
+  const settings = live(base.lookAround!)
+  settings.render()
+  const hour = screen.getAllByRole('textbox', { name: 'Hour' })[0]!
+  fireEvent.focusIn(hour)
+  // "09" over 9:30 is the saved time again: nothing to save.
+  fireEvent.change(hour, { target: { value: '09' } })
+  settings.external({ times: ['10:00', '16:00'] })
+  await act(async () => fireEvent.focusOut(screen.getAllByRole('textbox', { name: 'Hour' })[0]!))
+  expect({
+    times: settings.saved().times,
+    shown: hours(),
+    indicator: screen.getByText(/^(Saved|Not saved)$/).textContent
+  }).toEqual({ times: ['10:00', '16:00'], shown: ['10', '4'], indicator: 'Saved' })
+})
+
+it('a list too close to save stays the shown draft when a newer schedule is saved', async () => {
+  const settings = live({ ...base.lookAround!, times: ['09:30', '11:00'] })
+  settings.render()
+  const hour = screen.getAllByRole('textbox', { name: 'Hour' })[1]!
+  fireEvent.focusIn(hour)
+  // 10:00 is half an hour from 9:30, so the list can't save; Tab out keeps it as the draft.
+  fireEvent.change(hour, { target: { value: '10' } })
+  await act(async () => fireEvent.focusOut(hour))
+  settings.external({ times: ['12:00', '16:00'] })
+  expect({
+    times: settings.saved().times,
+    shown: hours(),
+    indicator: screen.getByText(/^(Saved|Not saved)$/).textContent
+  }).toEqual({ times: ['12:00', '16:00'], shown: ['9', '10'], indicator: 'Not saved' })
+})
