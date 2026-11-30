@@ -1,6 +1,7 @@
 import type { NativeChatRestartOffer } from '../../native-chat-recovery/offers/native-chat-restart-host-offer'
 import {
   resumeRunInFlight,
+  resumeRunPendingIds,
   type ResumeRun
 } from '../../native-chat-recovery/runs/native-chat-resume-run'
 import {
@@ -64,8 +65,9 @@ export function summarizeResumeHost(
     ? resumeRunView(run, offer.candidates, (id) => failureBySession.get(id), 'all')
     : null
   const running = run !== null && resumeRunInFlight(run)
-  // Count the selection once until the action publishes the host's remaining list.
-  const inRun = new Set(running ? run.entries.map((entry) => entry.candidate.sessionId) : [])
+  // Count each selection once until its action publishes the host's remaining list; a chat whose
+  // action already answered waits as any other while other chats still resume.
+  const inRun = new Set(resumeRunPendingIds(run))
   const waiting = [...failureBySession.values()].filter((failure) => !inRun.has(failure.sessionId))
   // Only this run's own completed rows establish its success; older host failures are separate.
   const resumed =

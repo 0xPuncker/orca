@@ -13,7 +13,7 @@ import {
   nextResumeRun,
   resumeRunInFlight,
   resumeRunPendingIds,
-  settledResumeRun,
+  settleResumeRunAction,
   unsentResumeIds,
   withoutResumeRunSessions,
   type ResumeRun,
@@ -50,9 +50,10 @@ export function createNativeChatRestartOccurrence(
   let createdHere: Set<string> | null = null
   const { forgetUnsentResumes, markUnsentResumes, withUnsentResumes } = createUnsentResumes()
   let offer: NativeChatRestartOffer = EMPTY
-  /** Continue and dismiss calls, begun and settled. Each ends by publishing the host's answer, which
-   *  a re-read that raced it must neither pre-empt nor undo. */
+  /** Continue and dismiss calls, begun and settled; resumes of different chats overlap. Each ends by
+   *  publishing the host's answer, which a re-read that raced it must neither pre-empt nor undo. */
   const turn = createRestartActionTurn()
+  let dismissing = false // No resume begins while a dismissal is in flight.
   let readSequence = 0
   /** Memory-only history: retires after viewing and closing its finished summary, or on replacement. */
   let run: ResumeRun | null = null
@@ -183,46 +184,50 @@ export function createNativeChatRestartOccurrence(
     }
   }
 
-  /** One host action owns the selection; its status feed reports each chat before the reply.
-   *  `took`: the host's own launch action already took these chats; follow it and send nothing. */
+  /** One status watch per run in flight, however many actions share it. */
+  function watchRunStatus(): void {
+    const inFlight = () => (current() && run?.inFlight ? run : null)
+    releaseRunStatus ??= watchResumeRunStatus(inFlight, setRun, target)
+  }
+  function releaseRunStatusWatch(): void {
+    releaseRunStatus?.()
+    releaseRunStatus = undefined
+  }
+
+  /** Each host action owns its own chats; its status feed reports each chat before the reply. A
+   *  chat already resuming is left to its action, and another chat's resume runs beside it, as the
+   *  host's per-chat admission allows. `took`: the host's own launch action already took these
+   *  chats; follow it and send nothing. */
   async function continueNativeChatRestartOffer(
     sessionIds: readonly string[],
     startedBy: ResumeRunStarter = 'user',
     took?: NativeChatRestartOffer['candidates']
   ): Promise<void> {
     const hostTook = took !== undefined
-    // The host's own launch action already started its chats: it waits its turn, never drops.
-    // Re-checked after each wait: another action may take the turn first. From here to begin()
-    // nothing awaits, so the launch acquires the turn the moment it sees it free.
+    // The host's own launch action already started its chats: it waits for the occurrence to go
+    // idle, never drops. Re-checked after each wait: another action may begin first. From here to
+    // begin() nothing awaits, so the launch begins the moment it sees the occurrence idle.
     while (hostTook && current() && !turn.idle()) {
       await turn.waitIdle(() => !current())
     }
-    // Checked before any further await, so an activation while one is in flight sends nothing.
+    // Checked before any further await, so an activation for a chat already resuming sends nothing.
     const requested = hostTook ? [...new Set(sessionIds)] : unsentResumeIds(run, sessionIds)
-    if (!current() || requested.length === 0 || !turn.idle()) {
+    // A dismissal owns the occurrence alone: it may delete the offers this would resume.
+    if (!current() || requested.length === 0 || dismissing) {
       return
     }
-    const issued = turn.begin()
-    const actionCurrent = () => current() && turn.begun() === issued
+    turn.begin()
     forgetUnsentResumes(requested)
     const rows = new Map([...offer.candidates, ...offer.failed].map((row) => [row.sessionId, row]))
-    let actionRun = nextResumeRun(
-      run,
-      took ?? requested.flatMap((sessionId) => rows.get(sessionId) ?? []),
-      Date.now(),
-      startedBy
+    setRun(
+      nextResumeRun(
+        run,
+        took ?? requested.flatMap((sessionId) => rows.get(sessionId) ?? []),
+        Date.now(),
+        startedBy
+      )
     )
-    setRun(actionRun)
-    releaseRunStatus?.()
-    const release = watchResumeRunStatus(
-      () => (actionCurrent() && run === actionRun ? actionRun : null),
-      (next) => {
-        actionRun = next
-        setRun(next)
-      },
-      target
-    )
-    releaseRunStatus = release
+    watchRunStatus()
     if (target.kind === 'local') {
       markNativeChatLaunchResumeDecided()
     }
@@ -230,9 +235,9 @@ export function createNativeChatRestartOccurrence(
     try {
       outcomes = await continueRestartChunks(target, requested, {
         followHostLaunch: took !== undefined,
-        current: actionCurrent,
+        current,
         publish: (answer) => {
-          if (actionCurrent()) {
+          if (current()) {
             publishAnswer(answer)
           }
         },
@@ -244,26 +249,25 @@ export function createNativeChatRestartOccurrence(
         }
       })
     } finally {
-      release()
       turn.end(current())
-      if (current()) {
-        if (releaseRunStatus === release) {
-          releaseRunStatus = undefined
-        }
-        if (run === actionRun) {
-          setRun(
-            settledResumeRun(
-              actionRun,
-              new Set(outcomes.attempted),
-              outcomes.skipped,
-              outcomes.continued
-            )
+      if (current() && run?.inFlight) {
+        // Only this action's chats settle; another action's chats keep resuming.
+        setRun(
+          settleResumeRunAction(
+            run,
+            new Set(requested),
+            new Set(outcomes.attempted),
+            outcomes.skipped,
+            outcomes.continued
           )
-        }
+        )
+      }
+      if (!current() || !run?.inFlight) {
+        releaseRunStatusWatch()
       }
     }
     // The toast reports the settled result, even after it was closed mid-run.
-    if (actionCurrent()) {
+    if (current()) {
       requestNativeChatResumeOnRestartDialog()
     }
   }
@@ -283,11 +287,12 @@ export function createNativeChatRestartOccurrence(
       releaseFinishedNativeChatRestartRun()
       return
     }
-    // One action owns the occurrence; a dismissal racing a resume would discard its reply.
+    // A dismissal owns the occurrence alone; one racing a resume would discard its reply.
     if (!turn.idle()) {
       return
     }
     turn.begin()
+    dismissing = true
     try {
       const result = await dismissRestartHostOffer(target, sessionIds)
       if (!current()) {
@@ -309,6 +314,7 @@ export function createNativeChatRestartOccurrence(
         await refreshNativeChatRestartOffer()
       }
     } finally {
+      dismissing = false
       turn.end(current())
     }
   }
@@ -326,7 +332,7 @@ export function createNativeChatRestartOccurrence(
     live = false
     turn.wake()
     discovery.dispose()
-    releaseRunStatus?.()
+    releaseRunStatusWatch()
     offeredChatWatch.release()
     consumeNativeChatResumeOnRestartDialogRequest()
   }

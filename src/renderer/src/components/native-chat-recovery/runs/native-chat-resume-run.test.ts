@@ -4,6 +4,8 @@ import {
   isResumeRunSessionStarting,
   nextResumeRun,
   observeResumeRun,
+  resumeRunPendingIds,
+  settleResumeRunAction,
   settledResumeRun,
   unsentResumeIds
 } from './native-chat-resume-run'
@@ -47,13 +49,55 @@ const candidate = (sessionId: string): ResumeCandidate => ({
   recordedAt: 1
 })
 
-it('sends nothing while an action is in flight, even a different chat', () => {
+it('never sends a chat already resuming, but sends another chat beside it', () => {
   const first = nextResumeRun(null, [candidate('failed')], 3, 'user')
 
   expect(unsentResumeIds(null, ['failed', 'failed'])).toEqual(['failed'])
   expect(unsentResumeIds(first, ['failed'])).toEqual([])
-  expect(unsentResumeIds(first, ['other'])).toEqual([])
+  expect(unsentResumeIds(first, ['other', 'failed'])).toEqual(['other'])
   expect(unsentResumeIds({ ...first, inFlight: false }, ['failed'])).toEqual(['failed'])
+})
+
+it('joins an overlapping action to the run in flight and settles each action on its own', () => {
+  const first = nextResumeRun(null, [candidate('a')], 1, 'launch')
+  const joined = nextResumeRun(first, [candidate('b')], 2, 'user')
+  expect(joined.startedAt).toBe(1)
+  expect(joined.startedBy).toBe('launch')
+  expect(joined.entries.map((entry) => entry.candidate.sessionId)).toEqual(['a', 'b'])
+
+  const bSettled = settleResumeRunAction(joined, new Set(['b']), new Set(['b']), new Set(), [
+    { sessionId: 'b', outcome: 'refused' }
+  ])
+  expect(bSettled.inFlight).toBe(true)
+  expect(resumeRunPendingIds(bSettled)).toEqual(['a'])
+  expect(bSettled.entries[1]).toMatchObject({
+    settled: true,
+    observedStatus: { restartResume: { phase: 'refused' } }
+  })
+  // A settled chat keeps its outcome; a stale status frame cannot move it back to starting.
+  expect(
+    observeResumeRun(bSettled, () => ({ restartResume: { phase: 'starting' } })).entries[1]
+  ).toBe(bSettled.entries[1])
+
+  // Retrying b while a still resumes restarts b in place and drops its old outcome.
+  const retried = nextResumeRun(bSettled, [candidate('b')], 3, 'user')
+  expect(retried.entries[1]).toEqual({ candidate: candidate('b') })
+  expect(retried.continued).toEqual([])
+  expect(resumeRunPendingIds(retried)).toEqual(['a', 'b'])
+
+  const aSettled = settleResumeRunAction(retried, new Set(['a']), new Set(['a']), new Set(), [
+    { sessionId: 'a', outcome: 'continued' }
+  ])
+  const done = settleResumeRunAction(aSettled, new Set(['b']), new Set(['b']), new Set(), [
+    { sessionId: 'b', outcome: 'continued' }
+  ])
+  expect(done.inFlight).toBe(false)
+  expect(done.entries.map((entry) => entry.candidate.sessionId)).toEqual(['a', 'b'])
+  expect(done.entries.some((entry) => 'settled' in entry)).toBe(false)
+  expect(done.continued).toEqual([
+    { sessionId: 'a', outcome: 'continued' },
+    { sessionId: 'b', outcome: 'continued' }
+  ])
 })
 
 it('keeps chats an earlier run resumed in the report when a retry replaces the run', () => {

@@ -78,12 +78,14 @@ export function resumeToastView(
       return { candidate, state: 'needs-you', openOnly: true }
     }
     const status = view?.statusBySession.get(candidate.sessionId)
+    // Once anything was resumed, a chat outside the resume waits on the person: it keeps its own
+    // Resume while other chats start, rather than greying out until they all answer.
     const state: ResumeToastRowState =
       status?.kind === 'resumed'
         ? 'resumed'
         : status?.kind === 'in-flight'
           ? 'resuming'
-          : failure || status || phase === 'finished'
+          : failure || status || phase !== 'offer'
             ? 'needs-you'
             : 'stopped'
     // A failure record describes the last attempt; once a chat is resuming or resumed it is stale.

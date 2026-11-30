@@ -146,8 +146,9 @@ export function NativeChatResumeToastRow({
                 }
                 size="xs"
                 className={action === 'dismiss' ? 'ml-auto' : undefined}
-                // Open is read-only, so it stays available while a resume runs.
-                disabled={busy && action !== 'open'}
+                // Each chat resumes on its own, so Resume, Retry and Open stay live while other
+                // chats resume; a dismissal still waits, as it would discard their replies.
+                disabled={busy && action === 'dismiss'}
                 aria-label={`${actionLabel(action, row, t)}: ${name}`}
                 onClick={() => onAction(action, row.candidate.sessionId)}
               >

@@ -10,11 +10,20 @@ export type ResumeRunHostStatus = Pick<
 /** Who started a run: this launch's "resume automatically" preference, or the user's own click. */
 export type ResumeRunStarter = 'launch' | 'user'
 
+export type ResumeRunEntry = Readonly<{
+  candidate: ResumeCandidate
+  observedStatus?: ResumeRunHostStatus
+  /** Its action already answered while another action keeps the run in flight; the outcome is in
+   *  `observedStatus`, and `skipped` there means it leaves the run when the run settles. */
+  settled?: true
+}>
+
 /** Selection and history belong to this window; live progress and failures belong to the host. */
 export type ResumeRun = Readonly<{
   startedAt: number
   startedBy: ResumeRunStarter
-  entries: readonly Readonly<{ candidate: ResumeCandidate; observedStatus?: ResumeRunHostStatus }>[]
+  entries: readonly ResumeRunEntry[]
+  /** While any action is in flight. Overlapping actions share the run; each settles its own chats. */
   inFlight: boolean
   continued?: readonly RestartContinuationOutcome[]
   finishedViewShown?: boolean
@@ -49,8 +58,11 @@ export function observeResumeRun(
   let entries: ResumeRun['entries'][number][] | null = null
   for (const index of indices) {
     const entry = run.entries[index]
-    const status = entry && statusFor(entry.candidate.sessionId)
-    if (!entry || progressRank(status) <= progressRank(entry.observedStatus)) {
+    if (!entry || entry.settled) {
+      continue
+    }
+    const status = statusFor(entry.candidate.sessionId)
+    if (progressRank(status) <= progressRank(entry.observedStatus)) {
       continue
     }
     entries ??= [...run.entries]
@@ -82,6 +94,7 @@ export function isResumeRunSessionStarting(run: ResumeRun | null, sessionId: str
   const entry = run.entries.find(({ candidate }) => candidate.sessionId === sessionId)
   return (
     entry !== undefined &&
+    !entry.settled &&
     entry.candidate.surface !== 'terminal' &&
     isResumeRunPendingPhase(entry.observedStatus?.restartResume?.phase)
   )
@@ -100,13 +113,17 @@ export function beginResumeRun(
   }
 }
 
-/** A retry replaces the run; what earlier runs already resumed stays reported unless retried. */
+/** A retry replaces a settled run; what earlier runs already resumed stays reported unless retried.
+ *  An action begun while another is in flight joins its run, so neither chat waits on the other. */
 export function nextResumeRun(
   previous: ResumeRun | null,
   candidates: readonly ResumeCandidate[],
   now: number,
   startedBy: ResumeRunStarter
 ): ResumeRun {
+  if (previous?.inFlight) {
+    return joinResumeRun(previous, candidates)
+  }
   const next = beginResumeRun(candidates, now, startedBy)
   if (!previous) {
     return next
@@ -133,12 +150,40 @@ export function nextResumeRun(
   return carried.size > 0 ? { ...next, resumedBefore: [...carried.values()] } : next
 }
 
-/** One action owns the occurrence: while it is in flight nothing else is sent, even a repeat. */
+/** Adds an overlapping action's chats to the run in flight. A chat an earlier action already
+ *  answered for starts over; its old outcome no longer describes it. */
+function joinResumeRun(run: ResumeRun, candidates: readonly ResumeCandidate[]): ResumeRun {
+  const joining = new Map(candidates.map((candidate) => [candidate.sessionId, candidate]))
+  const entries = run.entries.map((entry) => {
+    const candidate = joining.get(entry.candidate.sessionId)
+    if (!candidate) {
+      return entry
+    }
+    joining.delete(entry.candidate.sessionId)
+    return { candidate }
+  })
+  const retried = new Set(candidates.map((candidate) => candidate.sessionId))
+  const resumedBefore = run.resumedBefore?.filter((candidate) => !retried.has(candidate.sessionId))
+  return {
+    startedAt: run.startedAt,
+    startedBy: run.startedBy,
+    entries: [...entries, ...[...joining.values()].map((candidate) => ({ candidate }))],
+    inFlight: true,
+    ...(run.continued
+      ? { continued: run.continued.filter((entry) => !retried.has(entry.sessionId)) }
+      : {}),
+    ...(resumedBefore && resumedBefore.length > 0 ? { resumedBefore } : {})
+  }
+}
+
+/** Each chat belongs to one action at a time: a chat already resuming is never sent again, while
+ *  another chat's resume goes out beside it. */
 export function unsentResumeIds(
   run: ResumeRun | null,
   sessionIds: readonly string[]
 ): readonly string[] {
-  return run?.inFlight ? [] : [...new Set(sessionIds)]
+  const pending = new Set(resumeRunPendingIds(run))
+  return [...new Set(sessionIds)].filter((sessionId) => !pending.has(sessionId))
 }
 
 /** The action's reply: what it skipped leaves the run, and earlier successes rejoin it. */
@@ -148,15 +193,66 @@ export function settledResumeRun(
   skipped: ReadonlySet<string>,
   continued: readonly RestartContinuationOutcome[]
 ): ResumeRun {
+  return settleResumeRunAction(
+    run,
+    new Set(run.entries.map((entry) => entry.candidate.sessionId)),
+    attempted,
+    skipped,
+    continued
+  )
+}
+
+function settledPhase(
+  outcome: RestartContinuationOutcome['outcome'] | undefined
+): NonNullable<ResumeRunHostStatus['restartResume']>['phase'] {
+  return outcome === 'continued' ? 'continued' : outcome === 'refused' ? 'refused' : 'unconfirmed'
+}
+
+/**
+ * One action's reply. While another action still holds chats of the run, only this action's
+ * chats settle: each shows its outcome at once. The last reply settles the run: what any action
+ * skipped leaves it, and earlier successes rejoin it.
+ */
+export function settleResumeRunAction(
+  run: ResumeRun,
+  selection: ReadonlySet<string>,
+  attempted: ReadonlySet<string>,
+  skipped: ReadonlySet<string>,
+  continued: readonly RestartContinuationOutcome[]
+): ResumeRun {
+  const kept = (sessionId: string) => attempted.has(sessionId) && !skipped.has(sessionId)
+  const mine = (entry: ResumeRunEntry) => !entry.settled && selection.has(entry.candidate.sessionId)
+  const othersInFlight = run.entries.some((entry) => !entry.settled && !mine(entry))
+  if (othersInFlight) {
+    const outcomes = new Map(continued.map((entry) => [entry.sessionId, entry.outcome]))
+    return {
+      ...run,
+      entries: run.entries.map((entry) => {
+        if (!mine(entry)) {
+          return entry
+        }
+        const { sessionId } = entry.candidate
+        const phase = kept(sessionId) ? settledPhase(outcomes.get(sessionId)) : 'skipped'
+        return {
+          ...entry,
+          observedStatus: { ...entry.observedStatus, restartResume: { phase } },
+          settled: true
+        }
+      }),
+      continued: [...(run.continued ?? []), ...continued]
+    }
+  }
   const { resumedBefore = [], ...rest } = run
   return {
     ...rest,
     entries: [
       ...resumedBefore.map((candidate) => ({ candidate })),
-      ...run.entries.filter(
-        (entry) =>
-          attempted.has(entry.candidate.sessionId) && !skipped.has(entry.candidate.sessionId)
-      )
+      ...run.entries.flatMap(({ settled, ...entry }) => {
+        const stays = settled
+          ? entry.observedStatus?.restartResume?.phase !== 'skipped'
+          : kept(entry.candidate.sessionId)
+        return stays ? [entry] : []
+      })
     ],
     inFlight: false,
     continued: [
@@ -164,15 +260,18 @@ export function settledResumeRun(
         sessionId: candidate.sessionId,
         outcome: 'continued' as const
       })),
+      ...(run.continued ?? []),
       ...continued
     ]
   }
 }
 
 const NONE: readonly string[] = []
-/** Keep the selection protected until the action's authoritative reply has been published. */
+/** Keep each selection protected until its action's authoritative reply has been published. */
 export function resumeRunPendingIds(run: ResumeRun | null): readonly string[] {
-  return run?.inFlight ? run.entries.map((entry) => entry.candidate.sessionId) : NONE
+  return run?.inFlight
+    ? run.entries.filter((entry) => !entry.settled).map((entry) => entry.candidate.sessionId)
+    : NONE
 }
 
 /** Drops dismissed chats from a settled run; no ids means every chat was dismissed. */

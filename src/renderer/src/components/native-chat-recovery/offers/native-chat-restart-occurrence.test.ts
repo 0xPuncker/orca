@@ -7,6 +7,8 @@ import { startRestartContinue } from './native-chat-restart-action-turn'
 
 const sent: string[][] = []
 let reply: (result: RestartContinuationBatchResult) => void = () => {}
+/** Each host action's own reply, by the chats it sent, so overlapping actions answer in any order. */
+const replyTo = new Map<string, (result: RestartContinuationBatchResult) => void>()
 
 vi.mock('../runs/native-chat-restart-continuation-chunks', async (actual) => ({
   ...(await actual<typeof Chunks>()),
@@ -14,6 +16,7 @@ vi.mock('../runs/native-chat-restart-continuation-chunks', async (actual) => ({
     sent.push([...ids])
     return new Promise<RestartContinuationBatchResult>((resolve) => {
       reply = resolve
+      replyTo.set(ids.join(','), resolve)
     })
   }
 }))
@@ -73,16 +76,78 @@ async function occurrence() {
 beforeEach(() => {
   sent.length = 0
   dismissed.length = 0
+  replyTo.clear()
   offered = [chat('a'), chat('b'), chat('failed')]
 })
 
-it('sends once when Retry is activated again before the first action settles', async () => {
+it('sends a chat once when Retry is activated again before its action settles', async () => {
   const store = await occurrence()
   void store.continueNativeChatRestartOffer(['failed'])
   void store.continueNativeChatRestartOffer(['failed'])
-  void store.continueNativeChatRestartOffer(['b'])
+  void store.continueNativeChatRestartOffer(['b', 'failed'])
 
-  expect(sent).toEqual([['failed']])
+  expect(sent).toEqual([['failed'], ['b']])
+  store.dispose()
+})
+
+const answered = (ids: readonly string[]): RestartContinuationBatchResult => ({
+  attempted: [...ids],
+  continued: ids.map((sessionId) => ({ sessionId, outcome: 'continued' as const })),
+  skipped: new Set()
+})
+
+it("resumes a second chat while the first chat's start has not answered", async () => {
+  const store = await occurrence()
+  // Chat a's host action stays open (a slow cold start): the person resumes chat b meanwhile.
+  const first = store.continueNativeChatRestartOffer(['a'])
+  const second = store.continueNativeChatRestartOffer(['b'])
+  expect(sent).toEqual([['a'], ['b']])
+  expect(store.getNativeChatRestartResuming()).toEqual(['a', 'b'])
+
+  // b answers first: it settles on its own while a keeps resuming.
+  replyTo.get('b')!(answered(['b']))
+  await second
+  const midway = store.getNativeChatRestartRun()
+  expect(midway?.inFlight).toBe(true)
+  expect(store.getNativeChatRestartResuming()).toEqual(['a'])
+  expect(
+    midway?.entries.map((entry) => [
+      entry.candidate.sessionId,
+      entry.observedStatus?.restartResume?.phase
+    ])
+  ).toEqual([
+    ['a', undefined],
+    ['b', 'continued']
+  ])
+
+  replyTo.get('a')!(answered(['a']))
+  await first
+  const run = store.getNativeChatRestartRun()
+  expect(run?.inFlight).toBe(false)
+  expect(run?.entries.map((entry) => entry.candidate.sessionId)).toEqual(['a', 'b'])
+  expect(run?.continued).toEqual([
+    { sessionId: 'b', outcome: 'continued' },
+    { sessionId: 'a', outcome: 'continued' }
+  ])
+  expect(store.getNativeChatRestartResuming()).toEqual([])
+  store.dispose()
+})
+
+it('drops a chat its overlapping action skipped once the run settles', async () => {
+  const store = await occurrence()
+  const first = store.continueNativeChatRestartOffer(['a'])
+  const second = store.continueNativeChatRestartOffer(['b'])
+  replyTo.get('b')!({ attempted: ['b'], continued: [], skipped: new Set(['b']) })
+  await second
+  replyTo.get('a')!({
+    attempted: ['a'],
+    continued: [{ sessionId: 'a', outcome: 'refused' }],
+    skipped: new Set()
+  })
+  await first
+  const run = store.getNativeChatRestartRun()
+  expect(run?.entries.map((entry) => entry.candidate.sessionId)).toEqual(['a'])
+  expect(run?.continued).toEqual([{ sessionId: 'a', outcome: 'refused' }])
   store.dispose()
 })
 
@@ -238,22 +303,23 @@ it('reports a Resume refused while a dismissal holds the turn with no running ro
   store.dispose()
 })
 
-it('accepts an idle Resume exactly once and refuses another while it is in flight', async () => {
+it("accepts a chat's Resume once and another chat's beside it", async () => {
   const store = await occurrence()
   expect(startRestartContinue(store, ['a'])).toBe('accepted')
   expect(sent).toEqual([['a']])
   expect(startRestartContinue(store, ['a'])).toBe('busy')
-  expect(startRestartContinue(store, ['b'])).toBe('busy')
-  expect(sent).toEqual([['a']])
-  reply({
-    attempted: ['a'],
-    continued: [{ sessionId: 'a', outcome: 'continued' }],
-    skipped: new Set()
-  })
-  await vi.waitFor(() => expect(store.getNativeChatRestartRun()?.inFlight).toBeFalsy())
   expect(startRestartContinue(store, ['b'])).toBe('accepted')
   expect(sent).toEqual([['a'], ['b']])
-  reply({ attempted: ['b'], continued: [], skipped: new Set() })
+  replyTo.get('a')!({
+    attempted: ['a'],
+    continued: [{ sessionId: 'a', outcome: 'refused' }],
+    skipped: new Set()
+  })
+  await vi.waitFor(() => expect(store.getNativeChatRestartResuming()).toEqual(['b']))
+  // A chat whose action answered can be retried while another chat still resumes.
+  expect(startRestartContinue(store, ['a'])).toBe('accepted')
+  expect(sent).toEqual([['a'], ['b'], ['a']])
+  expect(store.getNativeChatRestartResuming()).toEqual(['a', 'b'])
   store.dispose()
 })
 
