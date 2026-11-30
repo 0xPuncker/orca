@@ -52,6 +52,7 @@ import { BotLookAroundStatus } from './BotLookAroundStatus'
 import { BotLookAroundTimes } from './BotLookAroundTimes'
 import { BotLookAroundZone } from './BotLookAroundZone'
 import { useLookAroundEdit } from './use-look-around-edit'
+import { lookEditScheduleKey } from './look-around-edit-intent'
 
 const CUSTOM = 'custom'
 
@@ -92,7 +93,8 @@ export function BotLookAroundSection({
     status,
     readError
   )
-  const [savedTimes, setSavedTimes] = useState(setting.times)
+  const schedule = lookEditScheduleKey(setting)
+  const [savedSchedule, setSavedSchedule] = useState(schedule)
   // The draft a landed save acknowledged or replaced: close never sends it again, so a later save
   // from elsewhere wins. A sent draft no save has landed since is tried again on close.
   const [clearedDraft, setClearedDraft] = useState<TimesDraft | null>(null)
@@ -107,9 +109,9 @@ export function BotLookAroundSection({
     }
     change({ times })
   }
-  if (setting.times !== savedTimes && !sameTimes(setting.times ?? [], savedTimes)) {
+  if (schedule !== savedSchedule) {
     // A save landed: it acknowledges a matching draft, and replaces one already sent.
-    setSavedTimes(setting.times)
+    setSavedSchedule(schedule)
     if (draft && (draft.sent || sameTimes(draft.times, setting.times))) {
       setDraft(null)
       setClearedDraft(draft)

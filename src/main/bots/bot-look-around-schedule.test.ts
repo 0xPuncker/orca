@@ -72,8 +72,7 @@ describe('Look around hours', () => {
       expect(lookAroundDueAt(setting, state, at(26, 16, minute + 10))).toBeNull()
     }
     expect(lookAroundDueAt(setting, state, at(26, 17, 40))).toBe(at(26, 16))
-    // Up next reads it as owed even while it waits out a retry.
-    expect(next(setting, state, at(26, 17, 25))).toMatchObject({ at: at(26, 16), due: true })
+    expect(next(setting, state, at(26, 17, 25))).toEqual({ at: at(26, 17, 35) })
   })
 
   it('holds looks until a usage limit that ended the last one resets, then catches the slot up', () => {
@@ -154,8 +153,46 @@ describe('Look around hours', () => {
       false,
       true
     )
-    expect(next(late, cut, at(26, 23, 53))?.at).toBe(at(27, 23, 55))
-    expect(lookAroundDueAt(late, cut, at(26, 23, 59))).toBeNull()
+    for (const now of [at(26, 23, 53), at(26, 23, 59)]) {
+      const decision = lookAroundDecision(late, cut, now)
+      expect(decision.due).toBeNull()
+      expect(decision.next).toEqual({ at: at(27, 23, 55) })
+    }
+  })
+
+  it.each([45, 50])(
+    'projects the next slot when a sleep-cut retry would miss the owed slot (ended at 09:%s)',
+    (minute) => {
+      const morning = custom(['09:00', '10:00'])
+      const cut = endRun(
+        beginRun(armed(at(20, 9)), 'run-9', at(26, 9), { scheduledFor: at(26, 9) }),
+        'run-9',
+        at(26, 9, minute),
+        'missed',
+        false,
+        true
+      )
+      const decision = lookAroundDecision(morning, cut, at(26, 9, 51))
+      expect(decision.due).toBeNull()
+      expect(decision.next).toEqual({ at: at(26, 10) })
+    }
+  )
+
+  it('projects a sleep-cut retry on both sides of the slot until it can start', () => {
+    const cut = endRun(
+      beginRun(armed(at(20, 9)), 'now-1', at(26, 15, 50)),
+      'now-1',
+      at(26, 15, 52),
+      'missed',
+      false,
+      true
+    )
+    for (const now of [at(26, 15, 53), at(26, 16)]) {
+      const decision = lookAroundDecision(setting, cut, now)
+      expect(decision.due).toBeNull()
+      expect(decision.next).toEqual({ at: at(26, 16, 7) })
+    }
+    expect(lookAroundDueAt(setting, cut, at(26, 16, 7))).toBe(at(26, 16))
   })
 
   it('keeps a usage limit hold when a later look fails to start', () => {

@@ -234,20 +234,19 @@ export function lookAroundDecision(
       : null
   // No scheduled look starts before the reset of a usage limit that ended the last one.
   const limitedUntil = usageLimitedUntil(state.runs, selectedAccount)
-  const retry = owedSlot !== null ? retryAt(setting, state.runs, owedSlot) : 0
+  const startsAt = Math.max(
+    limitedUntil,
+    owedSlot !== null ? retryAt(setting, state.runs, owedSlot) : 0
+  )
   const ends = owedSlot !== null ? catchUpEnds(setting, owedSlot) : 0
-  // A usage limit holding the owed slot past its catch-up gives it up to the next slot.
-  const owed = owedSlot !== null && limitedUntil < ends ? owedSlot : null
-  // Owed, but not started yet while a try the host's sleep or a usage limit cut short waits.
-  const due = owed !== null && now >= retry && now >= limitedUntil ? owed : null
+  // A hold past catch-up gives the owed slot up to the next slot.
+  const owed = owedSlot !== null && startsAt < ends ? owedSlot : null
+  const due = owed !== null && now >= startsAt ? owed : null
   const missedAt = latestExpiredUntakenSlot(setting, state, now, allowedFrom, taken)
-  const startsAt = Math.max(retry, limitedUntil)
-  // Held by a usage limit, Next look is when it may start: at the reset, or once its retry waits.
-  const held = owed !== null && limitedUntil > 0 && startsAt > now
-  if (owed !== null && !(held && startsAt >= ends)) {
+  if (owed !== null) {
     return {
       due,
-      next: held ? { at: startsAt } : { at: owed, due: true, until: ends },
+      next: startsAt > now ? { at: startsAt } : { at: owed, due: true, until: ends },
       ...(missedAt !== undefined ? { missedAt } : {})
     }
   }

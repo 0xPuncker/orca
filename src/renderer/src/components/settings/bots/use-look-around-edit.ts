@@ -1,9 +1,10 @@
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import type { Bot } from '../../../../../shared/bot-types'
 import { botLookAround, type LookAroundPatch } from '../../../../../shared/bots/bot-look-around'
 import type { BotUpdateParams } from '../../../../../shared/rpc-contract/bots-params'
 import { hasRuntimeRpcErrorCode } from '../../../../../shared/remote-runtime/rpc/runtime-rpc-error-code'
 import { botRefKey } from '@/lib/bot-hosts'
+import { readHostBots } from '@/lib/bot-catalog-snapshot'
 import { viewerTimeZone } from '@/components/bots/bot-look-around-copy'
 import {
   lookAroundHostTakesCustom,
@@ -14,7 +15,9 @@ import {
 import {
   createLookEditState,
   currentLookEdit,
+  lookEditScheduleKey,
   lookEditState,
+  noteSavedLookSchedule,
   stageLookEdit,
   withLookEditPreflight,
   type LookEditIntent,
@@ -25,6 +28,7 @@ type HeldEdit = {
   patch: LookAroundPatch
   state: LookEditState
   intent: LookEditIntent
+  savedSchedule: string
   waitingForClock: boolean
   asking: boolean
 }
@@ -37,15 +41,27 @@ export function useLookAroundEdit(
 ) {
   const setting = botLookAround(bot)
   const key = botRefKey(bot)
+  const savedSchedule = lookEditScheduleKey(setting)
   const localIntent = useRef(createLookEditState(key))
   // A zone picked here that the bot doesn't show yet. A schedule edit meanwhile saves with it instead
   // of waiting for this editor to see the zone land, which closing Settings would never do.
   const pickedZone = useRef<{ key: string; timezone: string | null } | null>(null)
-  const [held, setHeld] = useState<HeldEdit | null>(null)
+  const [pending, setHeld] = useState<HeldEdit | null>(null)
+  const held =
+    pending?.state.key === key && pending.savedSchedule === savedSchedule ? pending : null
+  if (pending && !held) {
+    setHeld(null)
+  }
   const hostZone = status?.upNext.hostTimeZone
   const clockReady =
     (!readError && hostZone !== undefined) || hasRuntimeRpcErrorCode(readError, 'method_not_found')
   const askZone = !setting.timezone && hostZone !== undefined && hostZone !== viewerTimeZone()
+
+  useLayoutEffect(() => {
+    const state = lookEditState(key, localIntent.current)
+    noteSavedLookSchedule(state, savedSchedule)
+    localIntent.current = state
+  }, [key, savedSchedule])
 
   const save = useCallback(
     (next: LookAroundPatch, intent: LookEditIntent, state: LookEditState): void => {
@@ -63,14 +79,25 @@ export function useLookAroundEdit(
         commit()
         return
       }
-      void withLookEditPreflight(state, () => lookAroundHostTakesCustom(bot), commit)
+      void withLookEditPreflight(
+        state,
+        () => lookAroundHostTakesCustom(bot),
+        (current) => {
+          // The catalog can advance while the editor is closed.
+          const listed = readHostBots(bot.hostId).find((entry) => entry.id === bot.id)
+          if (listed) {
+            noteSavedLookSchedule(current, lookEditScheduleKey(botLookAround(listed)))
+          }
+          commit(current)
+        }
+      )
     },
     [bot, update]
   )
 
   // A completed host read or committed zone releases the pending schedule edit.
   useEffect(() => {
-    if (!held || held.state.key !== key) {
+    if (!held) {
       return
     }
     const current = lookEditState(key, held.state)
@@ -113,6 +140,7 @@ export function useLookAroundEdit(
         },
         intent,
         state,
+        savedSchedule,
         waitingForClock: !clockReady,
         asking: true
       })
@@ -127,16 +155,13 @@ export function useLookAroundEdit(
     save(next, intent, state)
   }
 
-  const visibleHeld = held?.state.key === key ? held : null
   return {
     change,
-    heldEdit: visibleHeld?.patch ?? null,
-    asking: visibleHeld?.asking ?? false,
+    heldEdit: held?.patch ?? null,
+    asking: held?.asking ?? false,
     answerZone: (timezone: string | null) =>
       change({
-        ...(visibleHeld
-          ? currentLookEdit(visibleHeld.state, visibleHeld.intent, visibleHeld.patch)
-          : {}),
+        ...(held ? currentLookEdit(held.state, held.intent, held.patch) : {}),
         timezone
       }),
     dismissZone: () => {

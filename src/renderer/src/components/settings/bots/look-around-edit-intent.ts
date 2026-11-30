@@ -1,8 +1,13 @@
-import type { LookAroundPatch } from '../../../../../shared/bots/bot-look-around'
+import type { BotLookAround, LookAroundPatch } from '../../../../../shared/bots/bot-look-around'
 
 const FIELDS = ['timezone', 'on', 'weekdaysOnly', 'focus'] as const
 export type LookEditIntent = { schedule: number } & Record<(typeof FIELDS)[number], number>
-export type LookEditState = { key: string; latest: LookEditIntent; pending: number }
+export type LookEditState = {
+  key: string
+  latest: LookEditIntent
+  pending: number
+  savedSchedule?: string
+}
 
 // A reopened editor must supersede preflights from its previous instance.
 const pendingEdits = new Map<string, LookEditState>()
@@ -10,6 +15,17 @@ let nextEditToken = 0
 
 export function createLookEditState(key: string): LookEditState {
   return { key, latest: { schedule: 0, timezone: 0, on: 0, weekdaysOnly: 0, focus: 0 }, pending: 0 }
+}
+
+export function lookEditScheduleKey(setting: Pick<BotLookAround, 'every' | 'times'>): string {
+  return `${setting.every}:${[...(setting.times ?? [])].sort().join(',')}`
+}
+
+export function noteSavedLookSchedule(state: LookEditState, schedule: string): void {
+  if (state.savedSchedule !== schedule) {
+    state.savedSchedule = schedule
+    state.latest.schedule = ++nextEditToken
+  }
 }
 
 export function lookEditState(key: string, local: LookEditState): LookEditState {

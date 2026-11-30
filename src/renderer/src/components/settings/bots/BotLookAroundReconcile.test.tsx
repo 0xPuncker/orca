@@ -2,13 +2,13 @@
 // An acknowledged Custom draft must not overwrite a newer saved schedule on close, and a schedule
 // edit made while a zone choice is pending must survive close.
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
-import { useState, type ReactNode } from 'react'
+import { useState, useSyncExternalStore, type ReactNode } from 'react'
 import { afterEach, beforeEach, expect, it, vi, type Mock } from 'vitest'
-import type { Bot } from '../../../../../shared/bot-types'
 import { patchLookAround, type BotLookAround } from '../../../../../shared/bots/bot-look-around'
 import type { BotUpdateParams } from '../../../../../shared/rpc-contract/bots-params'
 import type * as LookAroundCopy from '@/components/bots/bot-look-around-copy'
 import type { LookAroundStatus } from '@/components/bots/use-look-around-status'
+import { publishBots, readBots, subscribeToBotChanges } from '@/lib/bot-catalog-snapshot'
 
 const mocks = vi.hoisted(
   (): {
@@ -75,20 +75,20 @@ function deferred() {
 /** Settings bound to a live saved bot: our saves and saves from elsewhere both reach the editor. */
 function live(initial: BotLookAround) {
   let saved = initial
-  let push: (next: BotLookAround) => void = () => {}
+  const publish = (): void => publishBots([{ ...base, lookAround: saved }])
+  publish()
   const update = vi.fn(async ({ lookAround }: BotUpdateParams['updates']) => {
     saved = patchLookAround(saved, lookAround ?? {}, 0, 'UTC')
-    push(saved)
+    publish()
     return null
   })
   function Settings(): React.JSX.Element | null {
-    const [bot, setBot] = useState<Bot>({ ...base, lookAround: initial })
+    const [bot] = useSyncExternalStore(subscribeToBotChanges, readBots)
     const [open, setOpen] = useState(true)
-    push = (next) => setBot((current) => ({ ...current, lookAround: next }))
     return (
       <>
         <button onClick={() => setOpen(false)}>Back</button>
-        {open ? <BotLookAroundSection bot={bot} update={update} /> : null}
+        {open && bot ? <BotLookAroundSection bot={bot} update={update} /> : null}
       </>
     )
   }
@@ -100,7 +100,7 @@ function live(initial: BotLookAround) {
     external: (next: Partial<BotLookAround>) =>
       act(() => {
         saved = { ...saved, ...next }
-        push(saved)
+        publish()
       }),
     close: () => act(() => fireEvent.click(screen.getByRole('button', { name: 'Back' })))
   }
@@ -113,7 +113,10 @@ beforeEach(() => {
   }
   mocks.probe.mockReset().mockResolvedValue(true)
 })
-afterEach(cleanup)
+afterEach(() => {
+  cleanup()
+  publishBots([])
+})
 
 it.each<[string, boolean, boolean]>([
   ['after an acknowledged edit, closing', true, true],
@@ -209,6 +212,64 @@ it.each<[string, () => HTMLElement, string[]]>([
 
 const hours = (): string[] =>
   screen.getAllByRole<HTMLInputElement>('textbox', { name: 'Hour' }).map((field) => field.value)
+
+it.each(['stay open', 'close after the external save', 'close before the external save'])(
+  'keeps an external schedule when a pending save succeeds and we %s',
+  async (when) => {
+    const preflight = deferred()
+    mocks.probe.mockReturnValue(preflight.promise)
+    const settings = live(base.lookAround!)
+    settings.render()
+    const hour = screen.getAllByRole('textbox', { name: 'Hour' })[0]!
+    act(() => hour.focus())
+    fireEvent.change(hour, { target: { value: '7' } })
+    act(() => hour.blur())
+    expect(settings.saved().times).toEqual(['09:30', '14:00'])
+
+    if (when === 'close before the external save') {
+      settings.close()
+    }
+    settings.external({ times: ['10:00', '16:00'] })
+    if (when === 'close after the external save') {
+      settings.close()
+    }
+    await act(async () => preflight.resolve(true))
+
+    expect(settings.saved().times).toEqual(['10:00', '16:00'])
+  }
+)
+
+it('keeps an external schedule and zone when a schedule edit was waiting for a zone', async () => {
+  const settings = live({ ...base.lookAround!, timezone: undefined })
+  settings.render()
+  const hour = screen.getAllByRole('textbox', { name: 'Hour' })[0]!
+  act(() => hour.focus())
+  fireEvent.change(hour, { target: { value: '7' } })
+  act(() => hour.blur())
+  await act(async () => {})
+  expect(settings.saved().times).toEqual(['09:30', '14:00'])
+
+  settings.external({ times: ['10:00', '16:00'], timezone: 'Asia/Tokyo' })
+  await act(async () => {})
+
+  expect(settings.saved()).toMatchObject({ times: ['10:00', '16:00'], timezone: 'Asia/Tokyo' })
+})
+
+it('adopts subsequent saves once a saved schedule matches the focused single-digit draft', async () => {
+  const settings = live(base.lookAround!)
+  settings.render()
+  const hour = screen.getAllByRole('textbox', { name: 'Hour' })[0]!
+  act(() => hour.focus())
+  fireEvent.change(hour, { target: { value: '7' } })
+
+  settings.external({ times: ['07:30', '14:00'] })
+  settings.external({ times: ['10:00', '16:00'] })
+  const currentHour = screen.getAllByRole('textbox', { name: 'Hour' })[0]!
+  act(() => currentHour.focus())
+  await act(async () => currentHour.blur())
+
+  expect(settings.saved().times).toEqual(['10:00', '16:00'])
+})
 
 it('a newer saved schedule survives tabbing out after retyping a saved hour', async () => {
   const settings = live(base.lookAround!)

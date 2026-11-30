@@ -110,36 +110,41 @@ export function BotLookAroundTimes({
   // newer save replaced the list are stale and never saved.
   const pendingRows = useRef<{ epoch: number; rows: Row[] } | null>(null)
   const [epoch, setEpoch] = useState(0)
-  // Rows that differ from what's saved and aren't being saved: typing (saved on blur), or a list
-  // whose problem blocks its save. A retyped saved value is no edit.
-  const [edited, setEdited] = useState(
-    () => initialDraft?.sent === false && !sameTimes(initialDraft.times, saved)
+  // Rows being typed or blocked from saving, including digits the time field hasn't committed yet.
+  const [editedRows, setEditedRows] = useState<Row[] | null>(() =>
+    initialDraft?.sent === false && !sameTimes(initialDraft.times, saved) ? rows : null
   )
   const [lastSaved, setLastSaved] = useState(saved)
   const [focused, setFocused] = useState(false)
   const times = rows.map((row) => row.time)
+  const current = (): Row[] => editedRows ?? rows
+  const latest = (): Row[] =>
+    pendingRows.current?.epoch === epoch ? pendingRows.current.rows : current()
   if (!sameTimes(saved, lastSaved)) {
     // Our own save sorted keeps the typed order while the list has focus. A save from elsewhere (the
     // bot, asked in chat) replaces rows that are already saved, so tabbing out can't write them over
     // it; edited rows stay the owner's draft, still shown as not saved, as closing would save them.
     setLastSaved(saved)
-    if (edited && sameTimes(saved, times)) {
-      setEdited(false)
-    } else if (!edited && (!focused || !sameTimes(saved, times))) {
+    const matchesDraft = sameTimes(
+      saved,
+      current().map((row) => row.time)
+    )
+    if (editedRows && matchesDraft) {
+      setRows(editedRows)
+      setEditedRows(null)
+    } else if (!editedRows && (!focused || !matchesDraft)) {
       const base = nextRowKey(rows)
       setRows(saved.map((time, index) => ({ key: base + index, time })))
       setEpoch(epoch + 1)
     }
   }
   const error = lookTimesError(times)
-  const current = (): Row[] =>
-    pendingRows.current?.epoch === epoch ? pendingRows.current.rows : rows
 
   const commit = (next: Row[]): void => {
     const list = next.map((row) => row.time)
     const unsaved = !sameTimes(list, saved)
     const blocked = unsaved && lookAroundTimesProblem(list) !== null
-    setEdited(blocked)
+    setEditedRows(blocked ? next : null)
     onDraftChange(unsaved ? list : null)
     if (unsaved && !blocked) {
       onSave(list)
@@ -149,7 +154,7 @@ export function BotLookAroundTimes({
     pendingRows.current = { epoch, rows: next }
     const list = next.map((row) => row.time)
     const unsaved = !sameTimes(list, saved)
-    setEdited(unsaved)
+    setEditedRows(unsaved ? next : null)
     onDraftChange(unsaved ? list : null)
   }
   const change = (next: Row[], save: boolean): void => {
@@ -171,7 +176,7 @@ export function BotLookAroundTimes({
         }
         setFocused(false)
         // A child's one-digit commit happens in this same bubbling blur event.
-        commit(current())
+        commit(latest())
         pendingRows.current = null
       }}
     >
@@ -199,14 +204,12 @@ export function BotLookAroundTimes({
               )}
               onTimeChange={(time) =>
                 change(
-                  current().map((entry) => (entry.key === row.key ? { ...entry, time } : entry)),
+                  latest().map((entry) => (entry.key === row.key ? { ...entry, time } : entry)),
                   false
                 )
               }
               onDraftTimeChange={(time) =>
-                draft(
-                  current().map((entry) => (entry.key === row.key ? { ...entry, time } : entry))
-                )
+                draft(latest().map((entry) => (entry.key === row.key ? { ...entry, time } : entry)))
               }
             />
             {rows.length > 1 ? (
@@ -218,7 +221,7 @@ export function BotLookAroundTimes({
                 })}
                 onClick={() =>
                   change(
-                    current().filter((entry) => entry.key !== row.key),
+                    latest().filter((entry) => entry.key !== row.key),
                     true
                   )
                 }
@@ -251,7 +254,7 @@ export function BotLookAroundTimes({
           variant="outline"
           size="sm"
           onClick={() => {
-            const now = current()
+            const now = latest()
             change(
               [...now, { key: nextRowKey(now), time: nextFreeTime(now.map((row) => row.time)) }],
               true
