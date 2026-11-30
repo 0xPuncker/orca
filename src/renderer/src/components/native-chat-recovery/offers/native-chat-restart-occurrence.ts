@@ -299,9 +299,8 @@ export function createNativeChatRestartOccurrence(
       if (!current()) {
         return
       }
-      // Only a dismissal the host took ends the mark; a failed one leaves the chat shown as failed.
-      unsent.forgetUnsentResumes(sessionIds)
       if (result) {
+        unsent.forgetUnsentResumes(sessionIds)
         // A settled run's own outcomes would otherwise bring a dismissed refusal back as a row.
         if (run && !run.inFlight) {
           setRun(withoutResumeRunSessions(run, sessionIds))
