@@ -49,7 +49,7 @@ type Gate = () => boolean
 async function nextNotice(
   now: number,
   blocked: Gate,
-  tracking: { hiddenTabsCheckedAt: number; codexHistoryReading: boolean }
+  tracking: { hiddenTabsCheckedAt: number; codexHistoryReading: boolean; codexHistoryLeft: boolean }
 ): Promise<PerfNotice | null> {
   // Why: a notice that can't show (off, snoozed, capped) never pays for its reading.
   if (mayShow('disk-almost-full', now)) {
@@ -82,11 +82,16 @@ async function nextNotice(
   ) {
     // Why: main keeps a large reading for an hour, so a busy user's next chance needs no new walk.
     tracking.codexHistoryReading = true
+    tracking.codexHistoryLeft = false
     let reading: CodexHistoryDiskUsage | null = null
     try {
       reading = await window.api.memory.readCodexHistory()
     } finally {
       tracking.codexHistoryReading = false
+    }
+    // Why: a reading this window walked away from (blur) says nothing, so it neither rests nor shows.
+    if (tracking.codexHistoryLeft) {
+      return null
     }
     if (!reading || reading.bytes < CODEX_HISTORY_NOTICE_BYTES) {
       // Why: each reading stats every rollout. A complete one under the threshold rests the notice a
@@ -104,7 +109,7 @@ async function nextNotice(
 /** One read at a time, only while this window is focused and the user is present (shared presence
  *  tracker); input or focus restarts it after the user comes back. */
 function startPerfNoticeLoop(): () => void {
-  const tracking = { hiddenTabsCheckedAt: 0, codexHistoryReading: false }
+  const tracking = { hiddenTabsCheckedAt: 0, codexHistoryReading: false, codexHistoryLeft: false }
   let timer: ReturnType<typeof setTimeout> | null = null
   let reading = false
   let disposed = false
@@ -119,6 +124,7 @@ function startPerfNoticeLoop(): () => void {
   const clear = (): void => {
     // Why: a window that stops watching leaves the history walk, which stops once no reader waits.
     if (tracking.codexHistoryReading) {
+      tracking.codexHistoryLeft = true
       void window.api.memory.releaseCodexHistory()
     }
     if (timer !== null) {
