@@ -14,6 +14,7 @@ import {
   reportWorkerModelWait,
   WORKER_MODEL_WAIT_MS
 } from '../../orchestration/workers/turn-stops/worker-model-wait-report'
+import { readWorkerModelWaitStall } from '../../orchestration/workers/turn-stops/worker-model-wait-stalls'
 import type { WorkerTurnStopDispatch } from '../../orchestration/workers/turn-stops/worker-turn-stop-report'
 
 // Claude draws a streaming reply a line at a time: a slow stream (rig: about 3 tokens a second)
@@ -44,6 +45,14 @@ export abstract class RuntimeTerminalWorkerModelWait extends RuntimePtyExitWorke
         const target = this.modelWaitTarget(handle, paneKey)
         if (!target) {
           return true
+        }
+        if (target.kind === 'local') {
+          // Evaluate any recorded stall first so resumed output restarts the silence clock
+          // instead of being overwritten as a new silent baseline.
+          const existing = readWorkerModelWaitStall(target.dispatch.id)
+          if (!wait.stillWaiting() || existing) {
+            return true
+          }
         }
         const screen = target.kind === 'local' ? this.readLiveTerminalScreenLines(ptyId) : null
         const stillWaiting =
@@ -91,6 +100,12 @@ export abstract class RuntimeTerminalWorkerModelWait extends RuntimePtyExitWorke
       const target = this.modelWaitTarget(handle, paneKey)
       if (!target) {
         return true
+      }
+      if (target.kind === 'local') {
+        const existing = readWorkerModelWaitStall(target.dispatch.id)
+        if (!wait.stillWaiting() || existing) {
+          return true
+        }
       }
       // Only local targets record in-memory stall status; remote targets skip unused screen work.
       const stillWaiting =
