@@ -9,6 +9,10 @@ import {
   summarizeResumeHost,
   type ResumeHostSummary
 } from './attention-summary'
+import {
+  nextResumeRun,
+  settleResumeRunAction
+} from '../../native-chat-recovery/runs/native-chat-resume-run'
 
 const chat = (sessionId: string): ResumeCandidate => ({
   sessionId,
@@ -70,6 +74,24 @@ describe('summarizeResumeHost', () => {
     expect(summary.pendingIds).toEqual(['a'])
     expect(summary.failureIds).toEqual(['b'])
     expect(summary.retryIds).toEqual([])
+  })
+})
+
+describe('summarizeResumeHost while overlapping resumes run', () => {
+  it('counts only chats still resuming as running; one already answered waits as any other', () => {
+    const run = settleResumeRunAction(
+      nextResumeRun(nextResumeRun(null, [chat('a')], 1, 'user'), [chat('b')], 2, 'user'),
+      new Set(['b']),
+      new Set(['b']),
+      new Set(),
+      [{ sessionId: 'b', outcome: 'unknown' }]
+    )
+    const summary = summarizeResumeHost({ candidates: [chat('a'), chat('b')], failed: [] }, run)
+    expect(summary.running).toEqual({ done: 1, total: 2 })
+    expect(summary.pendingIds).toEqual([])
+    // b may have been delivered: it is a failure to check, never offered for Resume again.
+    expect(summary.failureIds).toEqual(['b'])
+    expect(summary.unconfirmed).toBe(true)
   })
 })
 

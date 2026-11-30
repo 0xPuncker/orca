@@ -32,6 +32,7 @@ import {
 } from '../runs/native-chat-restart-continuation-chunks'
 import { watchResumeRunStatus } from '../runs/native-chat-resume-run-status-watch'
 import { createRestartActionTurn } from './native-chat-restart-action-turn'
+import { createRestartAnswerScope, resumableRows } from './native-chat-restart-answer-scope'
 
 let nextOccurrence = 0
 
@@ -53,6 +54,7 @@ export function createNativeChatRestartOccurrence(
   /** Continue and dismiss calls, begun and settled; resumes of different chats overlap. Each ends by
    *  publishing the host's answer, which a re-read that raced it must neither pre-empt nor undo. */
   const turn = createRestartActionTurn()
+  const answerScope = createRestartAnswerScope()
   let dismissing = false // No resume begins while a dismissal is in flight.
   let readSequence = 0
   /** Memory-only history: retires after viewing and closing its finished summary, or on replacement. */
@@ -79,6 +81,9 @@ export function createNativeChatRestartOccurrence(
   function publishAnswer(answer: NativeChatRestartOffer): void {
     if (!current()) {
       return
+    }
+    if (answer !== offer) {
+      answerScope.noteHostAnswer(answer)
     }
     const next = withUnsentResumes(restartOfferOnTarget(answer, target))
     if (next.candidates.length + next.failed.length === 0) {
@@ -211,22 +216,21 @@ export function createNativeChatRestartOccurrence(
       await turn.waitIdle(() => !current())
     }
     // Checked before any further await, so an activation for a chat already resuming sends nothing.
-    const requested = hostTook ? [...new Set(sessionIds)] : unsentResumeIds(run, sessionIds)
+    // Only chats the run can track go out, so the run knows every chat still in flight.
+    const rows = resumableRows(offer, run)
+    const requested = hostTook
+      ? [...new Set(sessionIds)]
+      : unsentResumeIds(run, sessionIds).filter((sessionId) => rows.has(sessionId))
     // A dismissal owns the occurrence alone: it may delete the offers this would resume.
     if (!current() || requested.length === 0 || dismissing) {
       return
     }
+    answerScope.began(!turn.idle())
     turn.begin()
     forgetUnsentResumes(requested)
-    const rows = new Map([...offer.candidates, ...offer.failed].map((row) => [row.sessionId, row]))
-    setRun(
-      nextResumeRun(
-        run,
-        took ?? requested.flatMap((sessionId) => rows.get(sessionId) ?? []),
-        Date.now(),
-        startedBy
-      )
-    )
+    const selection = new Set(requested)
+    const chats = took ?? requested.flatMap((sessionId) => rows.get(sessionId) ?? [])
+    setRun(nextResumeRun(run, chats, Date.now(), startedBy))
     watchRunStatus()
     if (target.kind === 'local') {
       markNativeChatLaunchResumeDecided()
@@ -238,7 +242,7 @@ export function createNativeChatRestartOccurrence(
         current,
         publish: (answer) => {
           if (current()) {
-            publishAnswer(answer)
+            publishAnswer(answerScope.answerFor(answer, selection))
           }
         },
         refresh: readNativeChatRestartOffer,
@@ -252,22 +256,19 @@ export function createNativeChatRestartOccurrence(
       turn.end(current())
       if (current() && run?.inFlight) {
         // Only this action's chats settle; another action's chats keep resuming.
-        setRun(
-          settleResumeRunAction(
-            run,
-            new Set(requested),
-            new Set(outcomes.attempted),
-            outcomes.skipped,
-            outcomes.continued
-          )
-        )
+        const { attempted, skipped, continued } = outcomes
+        setRun(settleResumeRunAction(run, selection, new Set(attempted), skipped, continued))
       }
       if (!current() || !run?.inFlight) {
         releaseRunStatusWatch()
       }
     }
-    // The toast reports the settled result, even after it was closed mid-run.
-    if (current()) {
+    if (answerScope.settled(turn.idle()) && current()) {
+      await readNativeChatRestartOffer()
+    }
+    // The toast reports the settled result, even after it was closed mid-run; an interim settle
+    // while other chats still resume leaves a closed toast closed.
+    if (current() && !run?.inFlight) {
       requestNativeChatResumeOnRestartDialog()
     }
   }

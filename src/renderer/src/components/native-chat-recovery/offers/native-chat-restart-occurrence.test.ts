@@ -9,11 +9,19 @@ const sent: string[][] = []
 let reply: (result: RestartContinuationBatchResult) => void = () => {}
 /** Each host action's own reply, by the chats it sent, so overlapping actions answer in any order. */
 const replyTo = new Map<string, (result: RestartContinuationBatchResult) => void>()
+/** Each host action's publish hook, by the chats it sent, to deliver its host snapshot. */
+const publishTo = new Map<string, Parameters<typeof Chunks.continueRestartChunks>[2]['publish']>()
+let hostReads = 0
 
 vi.mock('../runs/native-chat-restart-continuation-chunks', async (actual) => ({
   ...(await actual<typeof Chunks>()),
-  continueRestartChunks: (_target: unknown, ids: readonly string[]) => {
+  continueRestartChunks: (
+    _target: unknown,
+    ids: readonly string[],
+    owner: Parameters<typeof Chunks.continueRestartChunks>[2]
+  ) => {
     sent.push([...ids])
+    publishTo.set(ids.join(','), owner.publish)
     return new Promise<RestartContinuationBatchResult>((resolve) => {
       reply = resolve
       replyTo.set(ids.join(','), resolve)
@@ -27,11 +35,10 @@ const dismissed: (readonly string[] | undefined)[] = []
 let dismissReply: () => void = () => {}
 vi.mock('./native-chat-restart-host-offer', async (actual) => ({
   ...(await actual<typeof HostOffer>()),
-  readRestartHostOffer: async () => ({
-    candidates: offered,
-    failed: [],
-    available: true
-  }),
+  readRestartHostOffer: async () => {
+    hostReads += 1
+    return { candidates: offered, failed: [], available: true }
+  },
   dismissRestartHostOffer: (_target: unknown, ids?: readonly string[]) => {
     dismissed.push(ids)
     return new Promise((resolve) => {
@@ -77,6 +84,8 @@ beforeEach(() => {
   sent.length = 0
   dismissed.length = 0
   replyTo.clear()
+  publishTo.clear()
+  hostReads = 0
   offered = [chat('a'), chat('b'), chat('failed')]
 })
 
@@ -130,6 +139,64 @@ it("resumes a second chat while the first chat's start has not answered", async 
     { sessionId: 'a', outcome: 'continued' }
   ])
   expect(store.getNativeChatRestartResuming()).toEqual([])
+  store.dispose()
+})
+
+it('never lets an older overlapping answer undo a newer one, and re-reads once idle', async () => {
+  const store = await occurrence()
+  const first = store.continueNativeChatRestartOffer(['a'])
+  const second = store.continueNativeChatRestartOffer(['b'])
+  // b's answer is the newer host snapshot: b is gone and now fails.
+  publishTo.get('b')!({
+    candidates: [chat('a')],
+    failed: [{ ...chat('b'), failedAt: 2, outcome: 'refused', reason: 'example' }],
+    listedAt: 2
+  })
+  // a's answer was taken earlier, before b was consumed: it still offers b and knows no failure.
+  publishTo.get('a')!({ candidates: [chat('b')], failed: [], listedAt: 3 })
+  const shown = store.getNativeChatRestartOffer()
+  expect(shown.candidates.map((row) => row.sessionId)).toEqual(['failed'])
+  expect(shown.failed.map((row) => row.sessionId)).toEqual(['b'])
+
+  const readsBefore = hostReads
+  replyTo.get('b')!(answered(['b']))
+  await second
+  expect(hostReads).toBe(readsBefore)
+  offered = [chat('failed')]
+  replyTo.get('a')!(answered(['a']))
+  await first
+  // The last overlapping action settles with one authoritative read of the host.
+  expect(hostReads).toBe(readsBefore + 1)
+  expect(store.getNativeChatRestartOffer().candidates.map((row) => row.sessionId)).toEqual([
+    'failed'
+  ])
+  store.dispose()
+})
+
+it('sends only chats the run can track, so it never settles while one is in flight', async () => {
+  const store = await occurrence()
+  void store.continueNativeChatRestartOffer(['a'])
+  expect(startRestartContinue(store, ['not-offered'])).toBe('busy')
+  void store.continueNativeChatRestartOffer(['b', 'not-offered'])
+  expect(sent).toEqual([['a'], ['b']])
+  store.dispose()
+})
+
+it('reports to the person once the last overlapping action settles, not before', async () => {
+  const {
+    consumeNativeChatResumeOnRestartDialogRequest,
+    getNativeChatResumeOnRestartDialogRequest
+  } = await import('../dialogs/native-chat-resume-on-restart-dialog')
+  const store = await occurrence()
+  const first = store.continueNativeChatRestartOffer(['a'])
+  const second = store.continueNativeChatRestartOffer(['b'])
+  consumeNativeChatResumeOnRestartDialogRequest('local')
+  replyTo.get('b')!(answered(['b']))
+  await second
+  expect(getNativeChatResumeOnRestartDialogRequest('local')).toBe(false)
+  replyTo.get('a')!(answered(['a']))
+  await first
+  expect(getNativeChatResumeOnRestartDialogRequest('local')).toBe(true)
   store.dispose()
 })
 

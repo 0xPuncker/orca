@@ -30,14 +30,13 @@ export type ResumeRunView = {
 
 const ORDER: Record<Category, number> = { attention: 0, 'in-progress': 1, resumed: 2, other: 3 }
 
-/** A host observation cannot settle this action’s unresolved delivery. */
+/** A host observation cannot settle this action’s unresolved delivery. While other chats still
+ *  resume, `continued` holds only the replies already in, so those chats read as they will settle. */
 export function resumeRunFailures(run: ResumeRun | null, failed: readonly ResumeFailure[]) {
   const unknown = new Set(
-    run?.inFlight
-      ? []
-      : run?.continued
-          ?.filter((entry) => entry.outcome === 'unknown' || entry.outcome === 'pending')
-          .map((entry) => entry.sessionId)
+    run?.continued
+      ?.filter((entry) => entry.outcome === 'unknown' || entry.outcome === 'pending')
+      .map((entry) => entry.sessionId)
   )
   return new Map<string, ResumeFailure>([
     ...failed.map((failure) => [failure.sessionId, failure] as const),
@@ -75,6 +74,10 @@ export function resumeRunView(
   let inRunCount = 0
   for (const entry of run.entries) {
     const { sessionId } = entry.candidate
+    // A chat its action skipped while others still resume is back to an ordinary offered row.
+    if (entry.settled && entry.observedStatus?.restartResume?.phase === 'skipped') {
+      continue
+    }
     inRun.add(sessionId)
     const row = listedById.get(sessionId) ?? entry.candidate
     const failure = failureFor(sessionId)

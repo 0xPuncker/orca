@@ -144,9 +144,10 @@ export function resumeToastView(
   }
 }
 
-/** A settled run's refusals; the run view drops those the host filed no failure for. */
+/** Refusals already answered (all of them once the run settles); the run view drops those the host
+ *  filed no failure for. */
 function refusedWithoutRecord(run: ResumeRun | null): ReadonlySet<string> {
-  if (!run || run.inFlight) {
+  if (!run?.continued) {
     return NO_REFUSALS
   }
   return new Set(
