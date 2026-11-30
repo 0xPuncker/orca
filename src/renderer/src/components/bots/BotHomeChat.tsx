@@ -9,6 +9,7 @@ import { isBotHomeTab, isLocalBotChatTab } from '../../../../shared/bots/bot-hom
 import { LOCAL_EXECUTION_HOST_ID } from '../../../../shared/execution-host/execution-host'
 import { revealSharedBotChat } from '@/lib/agent-session/open/shared-bot-chat-open'
 import { useBotHostDown } from '@/lib/bot-host-views'
+import { isPersonWorkspaceKey } from '../../../../shared/workspace/identity/person-workspace-key'
 
 /** A bot's page always has its Home tab, this account's own on a shared agent; the runtime keeps the
  *  Chat or makes a new one, e.g. after an agent change. */
@@ -32,7 +33,7 @@ export function BotHomeChat({ workspaceId }: { workspaceId: string }): null {
   // Asked again once an away or connecting host is live.
   const down = useBotHostDown(hostId ?? LOCAL_EXECUTION_HOST_ID) !== null
   useEffect(() => {
-    if (!botId || !hostId || !ready || shown || down) {
+    if (!botId || !hostId || !ready || shown || down || isPersonWorkspaceKey(workspaceId)) {
       return
     }
     // Left the page meanwhile: its tab must not pull the user back.
