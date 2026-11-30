@@ -80,14 +80,14 @@ export function createNativeChatRestartOccurrence(
 
   /** A confirmed host answer. One with nothing left also retires any open request for the dialog,
    *  unless it is showing a run; a failed read only hides rows, so it keeps the request. */
-  function publishAnswer(answer: NativeChatRestartOffer): void {
+  function publishAnswer(answer: NativeChatRestartOffer, authoritative = false): void {
     if (!current()) {
       return
     }
     if (answer !== offer) {
       answerScope.noteHostAnswer(answer)
     }
-    const next = unsent.withUnsentResumes(restartOfferOnTarget(answer, target))
+    const next = unsent.withUnsentResumes(restartOfferOnTarget(answer, target), authoritative)
     if (next.candidates.length + next.failed.length === 0) {
       createdHere = null
     }
@@ -167,7 +167,8 @@ export function createNativeChatRestartOccurrence(
     const ids = await readDesktopCreatedChatIds(target, read, createdHere, refreshAttribution)
     if (mayPublish()) {
       createdHere = ids
-      publishAnswer({ candidates: read.candidates, failed: read.failed, listedAt: Date.now() })
+      const listed = { candidates: read.candidates, failed: read.failed, listedAt: Date.now() }
+      publishAnswer(listed, turn.idle())
       answerScope.reconciled(turn.idle())
     }
     return mayPublish() ? read : { ...EMPTY, available: false }
@@ -305,7 +306,7 @@ export function createNativeChatRestartOccurrence(
         if (run && !run.inFlight) {
           setRun(withoutResumeRunSessions(run, sessionIds))
         }
-        publishAnswer(result)
+        publishAnswer(result, true)
         answerScope.reconciled()
       } else {
         await refreshNativeChatRestartOffer()

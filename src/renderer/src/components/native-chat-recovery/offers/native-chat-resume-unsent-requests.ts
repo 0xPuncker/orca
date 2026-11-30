@@ -47,23 +47,17 @@ export function createUnsentResumes() {
    * unconfirmed failure, and one that continued is hidden, whether the host lists it as an offer,
    * a failure or both. A mark outlives the run that set it and holds until the host stops listing
    * the chat, or the person explicitly retries or dismisses it; no clock is compared across hosts.
+   * `authoritative`: a full host read (or a dismissal's answer) published while no resume of this
+   * window runs, so every reservation this window made has settled. Only such an answer ends a
+   * mark; an action's own answer can omit a chat the host is still holding, and a republished
+   * answer can predate the mark.
    */
-  function withUnsentResumes<T extends HostAnswer>(answer: T): T {
+  function withUnsentResumes<T extends HostAnswer>(answer: T, authoritative = false): T {
     if (unsentResumes.size === 0 && continuedResumes.size === 0) {
       return answer
     }
-    const listed = new Set<string>()
-    answer.candidates.forEach((row) => listed.add(row.sessionId))
-    answer.failed.forEach((row) => listed.add(row.sessionId))
-    for (const sessionId of unsentResumes.keys()) {
-      if (!listed.has(sessionId)) {
-        unsentResumes.delete(sessionId)
-      }
-    }
-    for (const sessionId of continuedResumes) {
-      if (!listed.has(sessionId)) {
-        continuedResumes.delete(sessionId)
-      }
+    if (authoritative) {
+      pruneUnlisted(answer)
     }
     if (unsentResumes.size === 0 && continuedResumes.size === 0) {
       return answer
@@ -88,6 +82,22 @@ export function createUnsentResumes() {
       ...answer,
       candidates: answer.candidates.filter((row) => !marked(row)),
       failed: [...answer.failed.filter((row) => !marked(row)), ...unsent.values()]
+    }
+  }
+
+  function pruneUnlisted(answer: HostAnswer): void {
+    const listed = new Set<string>()
+    answer.candidates.forEach((row) => listed.add(row.sessionId))
+    answer.failed.forEach((row) => listed.add(row.sessionId))
+    for (const sessionId of unsentResumes.keys()) {
+      if (!listed.has(sessionId)) {
+        unsentResumes.delete(sessionId)
+      }
+    }
+    for (const sessionId of continuedResumes) {
+      if (!listed.has(sessionId)) {
+        continuedResumes.delete(sessionId)
+      }
     }
   }
 

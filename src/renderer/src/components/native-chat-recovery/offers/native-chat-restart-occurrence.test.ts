@@ -436,6 +436,40 @@ it('never admits an offer the host also lists as a failure a retry cannot help',
   store.dispose()
 })
 
+it("keeps a lost reply's mark while the host only omits the chat it is still holding", async () => {
+  const store = await occurrence()
+  const first = store.continueNativeChatRestartOffer(['a'])
+  markUnsentTo.get('a')!(['a'], 5)
+  // The action's own answer omits a while the host still holds its reservation.
+  publishTo.get('a')!({ candidates: [chat('b'), chat('failed')], failed: [], listedAt: 3 })
+  replyTo.get('a')!({ attempted: ['a'], continued: [], skipped: new Set() })
+  await first
+  // The reservation rolls back: a later full read lists a again, and it must stay unconfirmed.
+  await store.readNativeChatRestartOffer()
+  const shown = store.getNativeChatRestartOffer()
+  expect(shown.candidates.map((row) => row.sessionId)).toEqual(['b', 'failed'])
+  expect(shown.failed.map((row) => [row.sessionId, row.outcome])).toEqual([['a', 'unconfirmed']])
+  expect(startRestartContinue(store, ['a'])).toBe('busy')
+  store.dispose()
+})
+
+it("keeps a launch follow's mark when the answer it republishes predates the chat", async () => {
+  offered = [chat('b')]
+  const store = await occurrence()
+  const launch = store.continueNativeChatRestartOffer(['a'], 'launch', [chat('a')])
+  await vi.waitFor(() => expect(sent).toEqual([['a']]))
+  markUnsentTo.get('a')!(['a'], 5)
+  replyTo.get('a')!({ attempted: ['a'], continued: [], skipped: new Set() })
+  await launch
+  offered = [chat('a'), chat('b')]
+  await store.readNativeChatRestartOffer()
+  expect(
+    store.getNativeChatRestartOffer().failed.map((row) => [row.sessionId, row.outcome])
+  ).toEqual([['a', 'unconfirmed']])
+  expect(startRestartContinue(store, ['a'])).toBe('busy')
+  store.dispose()
+})
+
 it('leaves a report closed during the closing re-read closed', async () => {
   const {
     consumeNativeChatResumeOnRestartDialogRequest,
