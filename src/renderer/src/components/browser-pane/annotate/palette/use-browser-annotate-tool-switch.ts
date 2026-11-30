@@ -2,7 +2,6 @@ import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react
 import { toast } from 'sonner'
 import { useGrabCleanCapture } from './use-grab-clean-capture'
 import { translate } from '@/i18n/i18n'
-import { INLINE_ACTION_CLASS_NAMES } from '@/components/ui/sonner'
 import type {
   BrowserAnnotateToolKey,
   GrabIntent
@@ -164,8 +163,6 @@ export function useBrowserAnnotateToolSwitch({
       translate('browser.annotatePalette.drawingDiscarded', 'Drawing discarded'),
       {
         duration: DISCARDED_DRAWING_UNDO_MS,
-        // A short outcome reads best with Undo beside it.
-        classNames: INLINE_ACTION_CLASS_NAMES,
         onAutoClose: expire,
         onDismiss: expire,
         action: {
