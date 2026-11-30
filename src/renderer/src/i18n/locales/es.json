@@ -1088,8 +1088,6 @@
       "soulEmpty": "Aún no hay instrucciones. Haz doble clic o selecciona Editar para escribir.",
       "teamDisabled": "Tu equipo desactivó los bots.",
       "lookAround": {
-        "firstLook": "Primera revisión: {{time}}",
-        "notArmed": "La primera revisión llega unas horas después de tu primera conversación.",
         "took": "tardó {{value}} min",
         "suggestions": "sugerencias: {{value}}",
         "title": "Revisión",
@@ -1100,8 +1098,6 @@
         "focus": "Buscar",
         "focusPlaceholder": "PRs que requieren mi atención, preguntas en #eng, incidencias que vencen esta semana",
         "focusDescription": "Opcional. Déjalo vacío para buscar cualquier asunto que requiera tu atención.",
-        "lastLooked": "Última revisión",
-        "whileRunning": "Orca debe estar en ejecución en este equipo.",
         "looking": "Revisando…"
       },
       "tools": {

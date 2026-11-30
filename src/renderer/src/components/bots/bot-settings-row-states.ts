@@ -33,7 +33,13 @@ export function lookAroundLine(
   zone?: string,
   now = Date.now()
 ): string {
-  return botLookAroundLine(setting, lastLookedAt, LINE_WORDS, now, lookAroundScheduleLine(setting, zone))
+  return botLookAroundLine(
+    setting,
+    lastLookedAt,
+    LINE_WORDS,
+    now,
+    lookAroundScheduleLine(setting, zone)
+  )
 }
 
 /** "Each night after 3 AM, or once this computer is awake · last tidied today". */

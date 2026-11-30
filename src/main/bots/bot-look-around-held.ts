@@ -2,6 +2,7 @@
 // schedule it was due under: only that slot, still due under that schedule, runs as late.
 import type { Bot } from '../../shared/bot-types'
 import { botLookAround } from '../../shared/bots/bot-look-around'
+import type { LookSlot } from './bot-look-around-state'
 
 /** What a bot's looks are due under, to tell a held slot from one an edit made due. */
 function scheduleKey(bot: Bot): string {
@@ -26,6 +27,11 @@ export class HeldLookSlots {
   isLate(bot: Bot, slot: number): boolean {
     const hold = this.held.get(bot.id)
     return hold?.slot === slot && hold.schedule === scheduleKey(bot)
+  }
+
+  /** The scheduled slot a look starts for, late when the host's power held it. */
+  lookSlot(bot: Bot, slot: number): LookSlot {
+    return { scheduledFor: slot, ...(this.isLate(bot, slot) ? { late: true } : {}) }
   }
 
   clear(botId: string): void {

@@ -1,6 +1,7 @@
 // Look around's schedule as a list of wall-clock times: a preset's hours or the owner's own times,
 // evaluated as civil slots in the schedule’s zone.
 import * as z from 'zod'
+import { lazyZodSchema } from '../schema/lazy-zod-schema'
 import {
   LOOK_AROUND_EVERY,
   LOOK_AROUND_MAX_TIMES,
@@ -76,21 +77,23 @@ export function lookAroundTimesProblem(
 export const LOOK_AROUND_TIMES_RULE = `HH:MM times at least ${LOOK_AROUND_MIN_GAP_MINUTES} min apart (max ${LOOK_AROUND_MAX_TIMES})`
 
 /** Custom times as an edit sends them: validated, then saved sorted. */
-export const LookAroundTimesInput = z
-  .array(z.string().trim())
-  .superRefine((times, ctx) => {
-    const found = lookAroundTimesProblem(times)
-    if (found) {
-      ctx.addIssue({
-        code: 'custom',
-        message:
-          found.problem === 'tooClose' || found.problem === 'duplicate'
-            ? `Look around times need ${LOOK_AROUND_TIMES_RULE}; ${found.times?.join(' and ')} are too close.`
-            : `Look around times need ${LOOK_AROUND_TIMES_RULE}.`
-      })
-    }
-  })
-  .transform(normalizedTimes)
+export const LookAroundTimesInput = lazyZodSchema(() =>
+  z
+    .array(z.string().trim())
+    .superRefine((times, ctx) => {
+      const found = lookAroundTimesProblem(times)
+      if (found) {
+        ctx.addIssue({
+          code: 'custom',
+          message:
+            found.problem === 'tooClose' || found.problem === 'duplicate'
+              ? `Look around times need ${LOOK_AROUND_TIMES_RULE}; ${found.times?.join(' and ')} are too close.`
+              : `Look around times need ${LOOK_AROUND_TIMES_RULE}.`
+        })
+      }
+    })
+    .transform(normalizedTimes)
+)
 
 /** A saved `timezone` that means "follow the host's own clock", chosen on purpose (so a later edit
  *  never stamps a zone over it), as against no zone ever saved. */
@@ -120,23 +123,25 @@ export function lookAroundZone(setting: Pick<BotLookAround, 'timezone'>): string
 }
 
 /** A zone as an edit sends it, saved as the runtime spells it; null follows the host's clock. */
-export const LookAroundTimeZoneInput = z
-  .string()
-  .trim()
-  .min(1)
-  .max(100)
-  .transform((zone, ctx) => {
-    const canonical = canonicalLookAroundTimeZone(zone)
-    if (!canonical) {
-      ctx.addIssue({
-        code: 'custom',
-        message: `Unknown time zone "${zone}"; use an IANA name like America/Los_Angeles.`
-      })
-      return z.NEVER
-    }
-    return canonical
-  })
-  .nullable()
+export const LookAroundTimeZoneInput = lazyZodSchema(() =>
+  z
+    .string()
+    .trim()
+    .min(1)
+    .max(100)
+    .transform((zone, ctx) => {
+      const canonical = canonicalLookAroundTimeZone(zone)
+      if (!canonical) {
+        ctx.addIssue({
+          code: 'custom',
+          message: `Unknown time zone "${zone}"; use an IANA name like America/Los_Angeles.`
+        })
+        return z.NEVER
+      }
+      return canonical
+    })
+    .nullable()
+)
 
 /** The shortest gap between looks, for "one interval after the first conversation". */
 export function lookAroundIntervalMs(setting: Pick<BotLookAround, 'every' | 'times'>): number {

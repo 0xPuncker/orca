@@ -25,6 +25,7 @@ import {
   usageLimitAlreadyNoted
 } from './bot-look-around-failures'
 import { HeldLookSlots } from './bot-look-around-held'
+import { missedLookIsNews } from './bot-look-around-missed'
 import { lookAroundPrompt } from './bot-look-around-prompt'
 import { LOOK_FAILURES, LOOK_RUN_LIMIT_MS, lookFailureOf } from './bot-look-around-run-outcome'
 import { lookAroundDecision, lookAroundDueAt } from './bot-look-around-schedule'
@@ -96,28 +97,6 @@ export class BotLookAroundRunner {
     this.deps.store.update(botId, (state) => ({ state: next(state), result: null }))
   }
 
-  /** A receipt only for a bot unchanged since the slot, seen by an awake host: one paused, turned
-   *  off or edited since may simply not have been due then. */
-  private noteMissed(bot: Bot, state: BotLookState, missedAt: number, settled: boolean): void {
-    if (
-      !settled ||
-      bot.updatedAt > missedAt ||
-      state.missedSlots?.includes(missedAt) ||
-      !this.deps
-        .bots()
-        .some(
-          (current) =>
-            current.id === bot.id &&
-            !current.paused &&
-            botLookAround(current).on &&
-            current.updatedAt === bot.updatedAt
-        )
-    ) {
-      return
-    }
-    this.change(bot.id, (current) => withMissedSlot(current, missedAt))
-  }
-
   /** Called on the automation scheduler's tick. */
   async tick(): Promise<void> {
     if (this.ticking) {
@@ -155,8 +134,11 @@ export class BotLookAroundRunner {
           now,
           this.deps.selectedAccount?.(bot.agent)
         )
-        if (missedAt !== undefined) {
-          this.noteMissed(bot, state, missedAt, settled)
+        if (
+          missedAt !== undefined &&
+          missedLookIsNews(this.deps.bots(), bot, state, missedAt, settled)
+        ) {
+          this.change(bot.id, (current) => withMissedSlot(current, missedAt))
         }
         const limited = state.runs.findLast((run) => run.endedAt !== undefined)
         // Only the slot the limited look took finishes in its chat; later slots are their own.
@@ -173,20 +155,13 @@ export class BotLookAroundRunner {
       }
       // Never in a dark wake, where the host sleeps again within seconds and the look is cut off.
       // On a Mac the full-wake check asks the system, so it runs only when a look is due.
-      if (due.length === 0) {
-        return
-      }
-      if (settled && (await this.deps.power.checkFullWake())) {
-        for (const { bot, slot } of due) {
-          if (!this.running.has(bot.id)) {
-            const late = this.held.isLate(bot, slot)
-            void this.run(bot, { scheduledFor: slot, ...(late ? { late: true } : {}) })
-          }
-        }
-      } else {
-        // Remembered, so the look reads as late once it starts.
-        for (const { bot, slot } of due) {
+      const awake = due.length > 0 && settled && (await this.deps.power.checkFullWake())
+      for (const { bot, slot } of due) {
+        if (!awake) {
+          // Remembered, so the look reads as late once it starts.
           this.held.note(bot, slot)
+        } else if (!this.running.has(bot.id)) {
+          void this.run(bot, this.held.lookSlot(bot, slot))
         }
       }
     } finally {
