@@ -30,12 +30,18 @@ import {
 import { refuseUndeliverableSessionRecipientWith } from './orchestration/messaging/session-recipient'
 import { namedOrCallerBot } from './bots-caller-bot'
 import { defineMethod, InvalidArgumentError } from '../core'
+import {
+  agentPendingApproval,
+  type AgentPendingApproval
+} from '../../../../shared/agent-session/requests/prompts/agent-session-pending-approval'
+import { getStructuredAgentSessionHost } from '../../../native-chat/agent-session-wire/host/structured-agent-session-registry'
 import type { OrcaRuntimeService } from '../../orca-runtime'
 import {
   isBotBackgroundRun,
   type BotBackgroundRuns
 } from '../../../bots/bot-background-run-records'
 
+type PendingApprovalOf = (sessionId: string) => AgentPendingApproval | null
 const BOT_CHATS_METHOD = defineMethod({
   name: 'bots.chats',
   permission: 'workspace',
@@ -143,12 +149,14 @@ export async function readBotChats(
 ): Promise<BotChatRow[]> {
   // The records live in the chat host, which opens lazily.
   await runtime.ensureStructuredAgentSessionHost().catch(() => undefined)
+  const chatHost = getStructuredAgentSessionHost()
   const rows = listBotChats(
     readAgentSessionRecordStore(),
     runtime.getOrchestrationDb(),
     bot,
     callerSessionId,
-    runtime.lookAround
+    runtime.lookAround,
+    (sessionId) => agentPendingApproval(chatHost?.publishedWork(sessionId)?.actionablePrompts)
   )
   return all ? rows : rows.filter((row) => !row.closed)
 }
@@ -245,7 +253,8 @@ export function listBotChats(
   bot: Pick<Bot, 'folderWorkspaceId' | 'chatSessionId'>,
   callerSessionId: string | null,
   /** Look around and Tidy-up run as conversations in the bot's home, but are never chats. */
-  backgroundRuns: BotBackgroundRuns
+  backgroundRuns: BotBackgroundRuns,
+  pendingApproval?: PendingApprovalOf
 ): BotChatRow[] {
   if (!store) {
     return []
@@ -255,7 +264,8 @@ export function listBotChats(
     store,
     bot,
     callerSessionId,
-    backgroundRuns
+    backgroundRuns,
+    pendingApproval
   )
 }
 
@@ -266,7 +276,9 @@ export function listBotChatsWith(
   store: AgentSessionRecordReader,
   bot: Pick<Bot, 'folderWorkspaceId' | 'chatSessionId'>,
   callerSessionId: string | null,
-  backgroundRuns: BotBackgroundRuns
+  backgroundRuns: BotBackgroundRuns,
+  /** A live chat's oldest approval waiting on a person, by its current session id. */
+  pendingApproval?: PendingApprovalOf
 ): BotChatRow[] {
   // A /clear keeps the conversation's address at its root, so each lineage is listed once, by that.
   const root = createCanonicalOrcaSessionResolver(store)
@@ -291,12 +303,14 @@ export function listBotChatsWith(
       }
       // The delivery check itself, so a picker lists exactly the chats mail would reach.
       const refusal = refuseUndeliverableSessionRecipientWith(context, recipient, store)
+      const approval = refusal ? null : pendingApproval?.(record.sessionId)
       return [
         {
           ...row,
           self: row.id === self,
           closed: refusal !== null,
-          ...(refusal ? { reason: refusal.unreachable ?? 'unverifiable' } : {})
+          ...(refusal ? { reason: refusal.unreachable ?? 'unverifiable' } : {}),
+          ...(approval ? { pendingApproval: approval } : {})
         }
       ]
     })
