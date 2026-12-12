@@ -85,7 +85,27 @@ it.each([
         bundle: true,
         platform: 'node',
         format: 'cjs',
-        logLevel: 'silent'
+        logLevel: 'silent',
+        plugins: [
+          {
+            name: 'synthetic-recovery-diagnostics',
+            setup(build) {
+              build.onLoad({ filter: /profile-state-writer-worker-entry\.ts$/ }, (args) => {
+                const source = readFileSync(args.path, 'utf8')
+                const before = `} catch {
+        throw botHomeRecoveryError('indeterminate')`
+                const after = `} catch (error) {
+        const trace = error instanceof Error ? (error.stack ?? '').split('\\n').slice(1, 5).map((line) => /at ([\\w.]+)/.exec(line)?.[1]).filter(Boolean) : []
+        console.error('[synthetic recovery diagnostic]', error instanceof Error && 'code' in error ? error.code : 'none', trace.join(' > '))
+        throw botHomeRecoveryError('indeterminate')`
+                if (source.split(before).length !== 3) {
+                  throw new Error('test diagnostic seam changed')
+                }
+                return { contents: source.replaceAll(before, after), loader: 'ts' }
+              })
+            }
+          }
+        ]
       })
       let store = createStore()
       const group = store.createProjectGroup({
