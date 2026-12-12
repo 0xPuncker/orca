@@ -6,6 +6,7 @@ export const CLAUDE_STATUSLINE_PATHNAME = '/statusline/claude'
 export const CLAUDE_STATUSLINE_MIN_POST_INTERVAL_SECONDS = 15
 
 export type ClaudeStatusLineWindow = {
+  nativeQuotaExhausted?: boolean
   used_percentage?: number
   /** OAuth-usage-shaped sibling field (0-100); accepted so a CLI schema drift degrades instead of going dark. */
   utilization?: number

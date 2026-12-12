@@ -108,10 +108,18 @@ export abstract class RateLimitServiceLiveUsage extends RateLimitServiceFetchTar
       ) {
         return null
       }
-      return isSameClaudeUsageWindow(current ?? null, incoming) ? (current ?? null) : incoming
+      return isSameClaudeUsageWindow(current ?? null, incoming) && !incoming.nativeQuotaExhausted
+        ? (current ?? null)
+        : incoming
     }
-    const incomingSession = mapClaudeUsageWindow(event.fiveHour ?? undefined, 300)
-    const incomingWeekly = mapClaudeUsageWindow(event.sevenDay ?? undefined, 10080)
+    const mapWindow = (window: typeof event.fiveHour, minutes: number): RateLimitWindow | null => {
+      const mapped = mapClaudeUsageWindow(window ?? undefined, minutes)
+      return mapped && window?.nativeQuotaExhausted
+        ? { ...mapped, nativeQuotaExhausted: true }
+        : mapped
+    }
+    const incomingSession = mapWindow(event.fiveHour, 300)
+    const incomingWeekly = mapWindow(event.sevenDay, 10080)
     const freshSession = keepIfNewer('session', incomingSession, previous?.session)
     const freshWeekly = keepIfNewer('weekly', incomingWeekly, previous?.weekly)
     if (reporterKey !== null) {
@@ -140,7 +148,9 @@ export abstract class RateLimitServiceLiveUsage extends RateLimitServiceFetchTar
     if (
       droppedStale &&
       isSameClaudeUsageWindow(previous?.session ?? null, session) &&
-      isSameClaudeUsageWindow(previous?.weekly ?? null, weekly)
+      isSameClaudeUsageWindow(previous?.weekly ?? null, weekly) &&
+      previous?.session?.nativeQuotaExhausted === session?.nativeQuotaExhausted &&
+      previous?.weekly?.nativeQuotaExhausted === weekly?.nativeQuotaExhausted
     ) {
       return
     }
@@ -177,7 +187,9 @@ export abstract class RateLimitServiceLiveUsage extends RateLimitServiceFetchTar
       previous.usageMetadata?.source === 'live-session' &&
       (cacheId || now - previous.updatedAt < LIVE_CLAUDE_INGEST_DEDUPE_MS) &&
       isSameClaudeUsageWindow(previous.session, session) &&
-      isSameClaudeUsageWindow(previous.weekly, weekly)
+      isSameClaudeUsageWindow(previous.weekly, weekly) &&
+      previous.session?.nativeQuotaExhausted === session?.nativeQuotaExhausted &&
+      previous.weekly?.nativeQuotaExhausted === weekly?.nativeQuotaExhausted
     ) {
       return
     }

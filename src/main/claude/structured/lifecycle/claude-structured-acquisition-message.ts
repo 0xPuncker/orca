@@ -21,7 +21,7 @@ export const CLAUDE_NON_SUBSCRIPTION_ENV = [
 ] as const
 
 /** The stream uses fractional utilization, unlike the status line's percentage. */
-function readClaudeRateLimitEventWindows(message: Record<string, unknown>): {
+export function readClaudeRateLimitEventWindows(message: Record<string, unknown>): {
   fiveHour: ClaudeStatusLineWindow | null
   sevenDay: ClaudeStatusLineWindow | null
 } | null {
@@ -38,15 +38,27 @@ function readClaudeRateLimitEventWindows(message: Record<string, unknown>): {
         : info.rateLimitType === name
           ? info
           : null
-    const utilization = candidate?.utilization
+    const resetsAt = info.resetsAt
+    const exhausted =
+      info.rateLimitType === name &&
+      info.status === 'rejected' &&
+      info.overageStatus !== 'allowed' &&
+      info.overageStatus !== 'allowed_warning' &&
+      info.isUsingOverage !== true &&
+      info.overageInUse !== true &&
+      typeof resetsAt === 'number' &&
+      Number.isFinite(resetsAt) &&
+      resetsAt * 1000 > Date.now()
+    const utilization = exhausted ? 1 : candidate?.utilization
     if (typeof utilization !== 'number' || !Number.isFinite(utilization) || utilization < 0) {
       return null
     }
-    const resetsAt = candidate?.resetsAt
+    const windowReset = exhausted ? resetsAt : candidate?.resetsAt
     return {
+      ...(exhausted ? { nativeQuotaExhausted: true } : {}),
       used_percentage: Math.round(utilization * 10_000) / 100,
-      ...(typeof resetsAt === 'number' && Number.isFinite(resetsAt) && resetsAt > 0
-        ? { resets_at: resetsAt }
+      ...(typeof windowReset === 'number' && Number.isFinite(windowReset) && windowReset > 0
+        ? { resets_at: windowReset }
         : {})
     }
   }

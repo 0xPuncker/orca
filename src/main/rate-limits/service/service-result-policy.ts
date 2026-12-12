@@ -1,3 +1,4 @@
+import { retainClaudeQuotaOnRateLimit } from './service-claude-quota-retention'
 import type {
   RateLimitWindow,
   ProviderRateLimits
@@ -235,11 +236,13 @@ export abstract class RateLimitServiceResultPolicy extends RateLimitServiceFetch
         ? LONG_STALE_THRESHOLD_MS
         : STALE_THRESHOLD_MS
     const now = Date.now()
-    if (now - previous.updatedAt > staleThresholdMs) {
+    const stale = now - previous.updatedAt > staleThresholdMs
+    const retained = stale ? retainClaudeQuotaOnRateLimit(fresh, previous) : previous
+    if (!retained) {
       return fresh
     }
 
-    const current = withoutResetWindows(previous, now)
+    const current = withoutResetWindows(retained, now)
     if (!hasUsageWindows(current)) {
       return fresh
     }
