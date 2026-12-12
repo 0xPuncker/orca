@@ -24906,7 +24906,8 @@
         "updateHostToSwitchAgents": "Switching needs a newer version on {{host}}",
         "hostOff": "{{host}} can't switch agents yet",
         "serverOff": "This server can't switch agents yet",
-        "hostUnreachable": "Can't reach {{host}}, so agents can't be switched right now"
+        "hostUnreachable": "Can't reach {{host}}, so agents can't be switched right now",
+        "policyDisallowed": "Not allowed by workspace policy"
       },
       "sharedHeld": {
         "waiting": "Waiting for {{owner}}’s computer",
