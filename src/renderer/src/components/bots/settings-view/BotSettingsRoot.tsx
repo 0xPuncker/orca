@@ -35,6 +35,7 @@ import { useBotNotificationToggles } from '../../settings/bots/use-bot-notificat
 import { botSkillSourceNames, useBotOwnSkills } from '../../settings/bots/use-bot-skill-projects'
 import { useBotPictureSetting } from '../../settings/bots/use-bot-picture-setting'
 import { BotNameInlineEdit } from '../BotNameInlineEdit'
+import { BotHomeRepliesRow } from './BotHomeRepliesRow'
 import { BotPictureButton } from '../BotPictureButton'
 import { ACCOUNT_CONNECTORS, useBotConnectorState } from '../bot-connectors'
 import { botAgentLabel } from '../bot-presentation'
@@ -261,6 +262,7 @@ function NotificationsGroup({ bot, update }: { bot: Bot; update: Update }): Reac
           }
         />
       ))}
+      <BotHomeRepliesRow bot={bot} onChange={(notifications) => void update({ notifications })} />
     </SettingsInsetGroup>
   )
 }
