@@ -8,6 +8,10 @@ import {
   isRightSidebarAction,
   isRightSidebarActionUnavailable
 } from '@/lib/plugins/commands/plugin-command-right-sidebar-alias'
+import { useBotGroupForWorkspace } from '@/components/bots/bot-workspace'
+import { physicalWorkspaceOf } from '../../../../../shared/workspace/identity/person-workspace-key'
+import { parseWorkspaceKey } from '../../../../../shared/workspace/identity/workspace-scope'
+import { canRevealRightSidebar } from '@/components/right-sidebar/visibility/right-sidebar-visibility'
 import { selectWorktreeCreationSurfaceShown } from '@/lib/workspace/creation/worktree-creation-surface'
 import { toast } from 'sonner'
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
@@ -16,6 +20,10 @@ import { executePluginCommand } from '@/lib/plugins/commands/plugin-command-exec
 import { translate } from '@/i18n/i18n'
 import { useTranslate } from '@/i18n/use-translate'
 import { useAppStore } from '@/store/index'
+import {
+  isLivePlugin,
+  usePluginPanelsStore
+} from '@/store/plugins/catalog/plugin-contribution-catalog'
 import { pluginCommandUnavailableReason } from '@/components/plugins/page/plugin-contribution-action-availability'
 import {
   usePluginStatusBarItems,
@@ -28,6 +36,20 @@ const ITEM_CLASS =
   'inline-flex items-center gap-1 rounded px-1 py-0.5 text-muted-foreground data-[pressable=true]:cursor-pointer data-[pressable=true]:hover:bg-accent/70 data-[pressable=true]:hover:text-foreground data-[tone=accent]:text-primary data-[tone=danger]:text-destructive data-[tone=success]:text-status-success data-[tone=warning]:text-status-warning-text'
 
 function runItemCommand(item: ActivePluginStatusBarItem): void {
+  if (item.panelTabKey) {
+    const live = usePluginPanelsStore
+      .getState()
+      .plugins.some(
+        (plugin) =>
+          isLivePlugin(plugin) && plugin.panels.some((panel) => panel.tabKey === item.panelTabKey)
+      )
+    if (live) {
+      const state = useAppStore.getState()
+      state.setRightSidebarTab(item.panelTabKey)
+      state.setRightSidebarOpen(true)
+    }
+    return
+  }
   if (!item.command) {
     return
   }
@@ -47,10 +69,12 @@ function PluginStatusBarItem({
   const activeWorktreeId = useAppStore((state) => state.activeWorktreeId)
   // Why: palette and shortcuts skip workspace commands with no workspace; pressing must too.
   const unavailable =
-    item.command &&
-    (unavailableOnPage
+    (item.command || item.panelTabKey) &&
+    (unavailableOnPage || (item.panelTabKey && !activeWorktreeId)
       ? t('statusBar.plugins.unavailableOnPage', 'Not available on this page')
-      : pluginCommandUnavailableReason(item.command, activeWorktreeId, t))
+      : item.command
+        ? pluginCommandUnavailableReason(item.command, activeWorktreeId, t)
+        : null)
   const tooltip = unavailable ? `${item.tooltip} · ${unavailable}` : item.tooltip
   const content = (
     <>
@@ -61,14 +85,20 @@ function PluginStatusBarItem({
   return (
     <Tooltip>
       <TooltipTrigger asChild>
-        {item.command ? (
+        {item.command || item.panelTabKey ? (
           <button
             type="button"
             className={ITEM_CLASS}
             data-tone={item.tone}
             data-pressable={unavailable ? 'false' : 'true'}
             aria-disabled={unavailable ? true : undefined}
-            aria-label={item.text ? `${item.text}, ${tooltip}` : tooltip}
+            aria-label={
+              item.panelTabKey
+                ? `${t('auto.components.settings.PluginContributionActionPanel.openName', 'Open panel: {{value0}}', { value0: item.pluginName })}, ${item.text ?? tooltip}`
+                : item.text
+                  ? `${item.text}, ${tooltip}`
+                  : tooltip
+            }
             onClick={() => {
               if (!unavailable) {
                 runItemCommand(item)
@@ -97,15 +127,21 @@ function RightSidebarAliasStatusBarItem({
   action
 }: {
   item: ActivePluginStatusBarItem
-  action: string
+  action?: string
 }): React.JSX.Element {
-  const unavailableOnPage = useAppStore((state) =>
-    isRightSidebarActionUnavailable(action, {
+  const activeWorktreeId = useAppStore((state) => state.activeWorktreeId)
+  const physical = activeWorktreeId ? physicalWorkspaceOf(activeWorktreeId) : null
+  const group = useBotGroupForWorkspace(
+    !action && physical && parseWorkspaceKey(physical)?.type === 'folder' ? physical : null
+  )
+  const unavailableOnPage = useAppStore((state) => {
+    const layout = {
       activeView: state.activeView,
       creationLayoutActive: selectWorktreeCreationSurfaceShown(state)
-    })
-  )
-  return <PluginStatusBarItem item={item} unavailableOnPage={unavailableOnPage} />
+    }
+    return action ? isRightSidebarActionUnavailable(action, layout) : !canRevealRightSidebar(layout)
+  })
+  return <PluginStatusBarItem item={item} unavailableOnPage={unavailableOnPage || !!group} />
 }
 
 /** Items enabled plugins declare in `contributes.statusBarItems`. */
@@ -133,7 +169,9 @@ export function PluginStatusBarItems({
   }
   const segments = visibleItems.map((item) => {
     const handler = item.command?.handler
-    return handler?.type === 'built-in' && isRightSidebarAction(handler.action) ? (
+    return item.panelTabKey ? (
+      <RightSidebarAliasStatusBarItem key={item.key} item={item} />
+    ) : handler?.type === 'built-in' && isRightSidebarAction(handler.action) ? (
       <RightSidebarAliasStatusBarItem key={item.key} item={item} action={handler.action} />
     ) : (
       <PluginStatusBarItem key={item.key} item={item} />
