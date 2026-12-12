@@ -140,7 +140,11 @@ export function MobileBotSettingsRoot(props: {
       .map((row) => <Fragment key={row.key}>{row.node}</Fragment>)
   const schedule = rowsIn('schedule')
   const sharing = rowsIn('sharing')
-  const notification = (key: keyof BotNotifications, label: string, detail: string) => (
+  const notification = (
+    key: 'needsPermission' | 'taskComplete' | 'couldNotFinish',
+    label: string,
+    detail: string
+  ) => (
     <SwitchRow
       label={label}
       detail={detail}
