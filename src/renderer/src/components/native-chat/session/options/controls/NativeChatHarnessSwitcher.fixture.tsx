@@ -1,4 +1,5 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
+import type { PluginComposerSelection } from '../../../../../../../shared/plugins/contributions/plugin-composer-selection'
 import { NativeChatComposerField } from '../../../composer/editor/NativeChatComposerField'
 import { useNativeChatHarnessSwitch } from '../structured/use-native-chat-harness-switch'
 import { defineFixture } from '../../../../../component-fixtures/component-fixture'
@@ -189,7 +190,19 @@ export const pendingNextTurn = defineFixture({
 function PluginSyncFrame(): React.JSX.Element {
   const [policy, setPolicy] = useState<'first' | 'second' | 'off'>('first')
   const [draft, setDraft] = useState('')
-  const selection =
+  const [externalSelection, setExternalSelection] = useState<
+    PluginComposerSelection | null | undefined
+  >()
+  useEffect(() => {
+    const onSelection = (event: Event): void => {
+      if (event instanceof CustomEvent) {
+        setExternalSelection(event.detail)
+      }
+    }
+    window.addEventListener('fixture-plugin-selection', onSelection)
+    return () => window.removeEventListener('fixture-plugin-selection', onSelection)
+  }, [])
+  const fixtureSelection =
     policy === 'first'
       ? { agent: 'codex', model: 'gpt-6.2-sol', effort: 'high', mode: 'observe' as const }
       : policy === 'second'
@@ -200,6 +213,7 @@ function PluginSyncFrame(): React.JSX.Element {
             mode: 'observe' as const
           }
         : null
+  const selection = externalSelection === undefined ? fixtureSelection : externalSelection
   const harness = useNativeChatHarnessSwitch({
     sessionId: 'fixture-plugin-sync',
     target: { kind: 'local' },
