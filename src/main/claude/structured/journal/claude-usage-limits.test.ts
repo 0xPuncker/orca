@@ -1,5 +1,5 @@
 import { expect, it } from 'vitest'
-import { ClaudeUsageLimits } from './claude-usage-limits'
+import { ClaudeUsageLimits, claudeStopFailureFact } from './claude-usage-limits'
 import { readAgentSessionFailureFact } from '../../../../shared/agent-session/failures/agent-session-failure'
 
 const NOW = Date.parse('2026-10-15T00:00:00.000Z')
@@ -152,4 +152,64 @@ it('leaves prose about limits that is no rate-limit error alone', () => {
     NOW
   )
   expect(row).toBeNull()
+})
+
+it('marks only a current named limit line as quota evidence', () => {
+  const limits = new ClaudeUsageLimits()
+  const named = limits.assistant(
+    limitAssistant("You've hit your weekly limit · resets Oct 17 at 3am (America/New_York)"),
+    NOW
+  )
+  expect(readAgentSessionFailureFact(named?.failure)?.usageLimit).toMatchObject({
+    window: 'weekly',
+    evidence: 'claude-cli-named',
+    resetsAt: Date.parse('2026-10-17T07:00:00Z')
+  })
+  limits.observe(
+    {
+      type: 'rate_limit_event',
+      rate_limit_info: {
+        status: 'rejected',
+        rateLimitType: 'five_hour',
+        resetsAt: NOW / 1000 + 3600
+      }
+    },
+    NOW
+  )
+  const typed = new ClaudeUsageLimits().assistant(
+    {
+      ...limitAssistant("You've hit your weekly limit · resets Oct 17 at 3am (America/New_York)"),
+      api_error: 'usage_limit_reached'
+    },
+    NOW
+  )
+  expect(readAgentSessionFailureFact(typed?.failure)?.usageLimit?.evidence).toBe('claude-cli-named')
+  const cached = limits.assistant(limitAssistant('API Error: 429'), NOW)
+  expect(readAgentSessionFailureFact(cached?.failure)?.usageLimit).toEqual({
+    window: 'session',
+    resetsAt: NOW + 3600000
+  })
+  const unnamed = limits.assistant(
+    limitAssistant("You've hit your limit · resets 3pm (America/New_York)"),
+    NOW
+  )
+  expect(readAgentSessionFailureFact(unnamed?.failure)?.usageLimit?.evidence).toBeUndefined()
+})
+
+it('marks a named terminal failure but leaves an ambiguous reset untrusted', () => {
+  expect(
+    claudeStopFailureFact(
+      {
+        error: 'rate_limit',
+        message: "You've hit your weekly limit · resets Oct 17 at 3am (America/New_York)"
+      },
+      NOW
+    )?.usageLimit
+  ).toMatchObject({ window: 'weekly', evidence: 'claude-cli-named' })
+  expect(
+    claudeStopFailureFact(
+      { error: 'rate_limit', message: 'Claude AI usage limit reached|1792029600' },
+      NOW
+    )?.usageLimit?.evidence
+  ).toBeUndefined()
 })

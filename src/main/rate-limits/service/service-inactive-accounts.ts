@@ -12,12 +12,16 @@ import {
   runSwitchAccountCheck,
   type SwitchAccountCheckProvider
 } from './service-switch-account-check'
-import { runInactiveClaudeAccountsCoordinator } from './service-inactive-claude-fetch'
+import {
+  inactiveClaudeWitness,
+  runInactiveClaudeAccountsCoordinator
+} from './service-inactive-claude-fetch'
 import { delayUnlessAborted } from '../../../shared/concurrency/abort-aware-delay'
 import type { ProviderRateLimits } from '../../../shared/agent-usage/rate-limits/rate-limit-types'
 
 export abstract class RateLimitServiceInactiveAccounts extends RateLimitServicePolling {
   protected abstract claudeReadsByHome(): Map<string, Promise<ProviderRateLimits>>
+  private readonly claudeWitness = inactiveClaudeWitness(() => this.claudeQuota.resolve)
 
   async fetchInactiveClaudeAccountsOnOpen(nativeChatPreview = false, force = false): Promise<void> {
     await runInactiveClaudeAccountsCoordinator(
@@ -48,8 +52,10 @@ export abstract class RateLimitServiceInactiveAccounts extends RateLimitServiceP
         rejectedTokens: this.inactiveClaudeRejectedTokens,
         cache: this.inactiveClaudeCache,
         fetching: this.inactiveClaudeFetching,
-        mergeFetch: (fresh, before, current, startedAt) =>
-          this.mergeInactiveClaudeFetch(fresh, before, current, startedAt),
+        captureAccount: this.claudeWitness.capture,
+        isSameAccount: this.claudeWitness.same,
+        mergeFetch: (fresh, before, current, startedAt, captured) =>
+          this.mergeInactiveClaudeFetch(fresh, before, current, startedAt, captured),
         recordReading: (limits, accountId) => this.recordUsageReading(limits, accountId),
         pushToRenderer: () => this.pushToRenderer(),
         getActivePass: () => this.inactiveClaudeActivePass,
@@ -238,6 +244,16 @@ export abstract class RateLimitServiceInactiveAccounts extends RateLimitServiceP
     accountId: string,
     lastAuthenticatedAt = 0
   ): Promise<SwitchAccountCheckResult> {
+    const claudeHooks = this.claudeWitness.switchHooks({
+      cache: this.inactiveClaudeCache,
+      current: (id) => this.isCurrentInactiveClaudeAccount(id),
+      invalidate: (id) => {
+        this.switchAccountChecks.delete(`claude:${id}`)
+      },
+      merge: (fresh, before, current, at, captured) =>
+        this.mergeInactiveClaudeFetch(fresh, before, current, at, captured),
+      record: (reading, id) => this.recordUsageReading(reading, id)
+    })
     const cache = (p: 'claude' | 'codex') =>
       p === 'claude' ? this.inactiveClaudeCache : this.inactiveCodexCache
     return runSwitchAccountCheck(
@@ -284,15 +300,7 @@ export abstract class RateLimitServiceInactiveAccounts extends RateLimitServiceP
           rejectedTokensByHome: this.inactiveClaudeRejectedTokens
         }),
         networkProxySettings: () => this.networkProxySettingsResolver?.(),
-        getCachedClaude: (id) => this.inactiveClaudeCache.get(id) ?? null,
-        applyClaudeReading: (id, fresh, before, startedAt) => {
-          if (this.isCurrentInactiveClaudeAccount(id)) {
-            const cur = this.inactiveClaudeCache.get(id) ?? null
-            const applied = this.mergeInactiveClaudeFetch(fresh, before, cur, startedAt)
-            this.inactiveClaudeCache.set(id, applied)
-            this.recordUsageReading(applied, id)
-          }
-        },
+        ...claudeHooks,
         applyCodexReading: (id, fresh) => {
           if (this.isCurrentInactiveCodexAccount(id)) {
             const applied = this.applyStalePolicy(fresh, this.inactiveCodexCache.get(id) ?? null)

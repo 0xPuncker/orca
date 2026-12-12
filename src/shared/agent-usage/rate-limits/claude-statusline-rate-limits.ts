@@ -15,6 +15,7 @@ export type ClaudeStatusLineWindow = {
 }
 
 export type ClaudeStatusLineRateLimits = {
+  observedAt?: number
   /** CLAUDE_CONFIG_DIR of the reporting session; null for system-default sessions. */
   configDir: string | null
   /** Reporting Orca pane (form paneKey); null when the form omits it. */

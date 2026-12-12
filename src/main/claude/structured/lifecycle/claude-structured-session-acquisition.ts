@@ -46,8 +46,8 @@ export async function acquireClaudeSession({
   Parameters<typeof resolveClaudeAcquisitionLaunch>[0],
   'previous' | 'attempt'
 >): Promise<AgentSessionAcquisition> {
-  const sessionId = input.identity.sessionId
-  const prompts = new ClaudePromptRegistry()
+  const sessionId = input.identity.sessionId,
+    prompts = new ClaudePromptRegistry()
   const { previous, attempt } = acquisitions.start(sessionId, prompts)
   let unbindReadingControl: (() => void) | undefined
   let liveSession: sessionState.ClaudeSession | null = null
@@ -74,7 +74,6 @@ export async function acquireClaudeSession({
     () => (liveSession && sessions.get(sessionId) === liveSession ? liveSession : null),
     (message) => startup.accept(claudeStartupResultError(message))
   )
-  const contextActivity = translator?.contextActivity ?? 0
   const recordTurnEnd = claudeTurnResumePointWriter(sessionId, sessions, deps)
   const observedOptions: sessionState.ClaudeSession['reportedOptions'] = {}
   const handlePluginUi = ui.claudePluginUiRecovery(delivery, () => liveSession)
@@ -260,7 +259,7 @@ export async function acquireClaudeSession({
       process,
       initialization: {
         proof: initProof,
-        contextActivity,
+        contextActivity: translator?.contextActivity ?? 0,
         onLateRefusal: (error) => callbacks.handleExit(sessionId, attempt, error),
         startup,
         emit,
@@ -289,6 +288,7 @@ export async function acquireClaudeSession({
     })
     return acquisition
   } catch (error) {
+    launched?.revokeQuotaCut?.()
     attempt.delivery.dispose()
     unbindReadingControl?.()
     throw await resolveClaudeAcquisitionError({

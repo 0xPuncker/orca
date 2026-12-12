@@ -4,6 +4,25 @@ import { readClaudeRateLimitEventWindows } from '../../claude/structured/lifecyc
 import type { ProviderRateLimits } from '../../../shared/agent-usage/rate-limits/rate-limit-types'
 
 class TestService extends RateLimitService {
+  setupWitness(revision: () => number): void {
+    this.setLiveUsageAccountResolver(() => ({
+      account,
+      selectedOnHost: true,
+      credentialRevision: revision()
+    }))
+    this.lastClaudeAuthSnapshot = {
+      configDir: '/fixture',
+      home: '/fixture',
+      provenance: 'profile:alice',
+      readingAccount: account
+    }
+    this.claudeQuota.capture('/fixture')
+  }
+
+  verified(reading: ProviderRateLimits): ProviderRateLimits {
+    return this.applyStalePolicy(reading, null)
+  }
+
   merge(fresh: ProviderRateLimits, previous: ProviderRateLimits): ProviderRateLimits {
     return this.applyStalePolicy(fresh, previous)
   }
@@ -43,7 +62,10 @@ it('retains only the known exhausted window for the same account until reset', (
   vi.setSystemTime(now)
   const service = new TestService()
   try {
-    const result = service.merge(failure(), previous())
+    let revision = 1
+    service.setupWitness(() => revision)
+    const first = service.verified(previous())
+    const result = service.merge(failure(), first)
     expect(result.session).toBeNull()
     expect(result.weekly?.usedPercent).toBe(100)
     expect(result.weekly?.resetsAt).toBe(now + 86400000)
@@ -83,21 +105,31 @@ it('retains only the known exhausted window for the same account until reset', (
     expect(service.merge(failure(), noEvidence).weekly).toBeNull()
     const oauth = {
       ...noEvidence,
+      weekly: { ...noEvidence.weekly!, oauthQuotaExhausted: true },
       usageMetadata: { readingAccount: account, source: 'oauth' as const }
     }
-    const once = service.merge(failure(), oauth)
+    expect(
+      service.merge(
+        failure(),
+        service.verified({ ...oauth, weekly: { ...oauth.weekly, oauthQuotaExhausted: false } })
+      ).weekly
+    ).toBeNull()
+    const once = service.merge(failure(), service.verified(oauth))
     expect(once.weekly?.usedPercent).toBe(100)
     const carried = {
       ...noEvidence,
       weekly: { ...noEvidence.weekly!, oauthQuotaExhausted: true },
       usageMetadata: { readingAccount: account, source: 'live-session' as const }
     }
-    expect(service.merge(failure(), carried).weekly?.usedPercent).toBe(100)
+    expect(service.merge(failure(), service.verified(carried)).weekly?.usedPercent).toBe(100)
     const twice = service.merge(failure(), once)
     expect(twice.weekly?.usedPercent).toBe(100)
     expect(twice.usageMetadata?.readingAccount).toEqual(account)
     const roundedPartial = { ...oauth, weekly: { ...oauth.weekly!, usedPercent: 99.999 } }
-    expect(service.merge(failure(), roundedPartial).weekly).toBeNull()
+    expect(service.merge(failure(), service.verified(roundedPartial)).weekly).toBeNull()
+    revision++
+    expect(service.merge(failure(), twice).weekly).toBeNull()
+    revision--
     vi.setSystemTime(now + 86400000)
     expect(service.merge(failure(), twice).weekly).toBeNull()
   } finally {
@@ -169,6 +201,91 @@ it('routes native quota to its launch account and rejects a replaced credential'
     selectedAccount = 'bob'
     send(now + 172800000)
     expect((await service.getState()).claude?.usageMetadata?.readingAccount).toEqual(account)
+  } finally {
+    service.stop()
+  }
+})
+
+it('rejects late cuts after a newer reading or replaced launch credentials', async () => {
+  vi.useFakeTimers()
+  vi.setSystemTime(now - 10000)
+  const service = new TestService()
+  try {
+    let revision = 1
+    service.setProviderUsagePolicyResolver(() => 'enabled')
+    service.setLiveUsageAccountResolver(() => ({
+      account,
+      credentialRevision: revision,
+      selectedOnHost: true
+    }))
+    const report = service.bindClaudeRateLimits('/fixture', 'alice')
+    if (!report) {
+      throw new Error('Expected bound report')
+    }
+    const { bindClaudeQuotaCut, reportClaudeQuotaCut } =
+      await import('../../native-chat/agent-session-wire/observations/structured-agent-session-claude-quota')
+    const release = bindClaudeQuotaCut('late', 1, '/fixture', report)
+    vi.setSystemTime(now)
+    report({
+      configDir: '/fixture',
+      fiveHour: null,
+      sevenDay: { used_percentage: 12, resets_at: (now + 86400000) / 1000 }
+    })
+    reportClaudeQuotaCut(
+      'late',
+      {
+        turnItemId: 'old',
+        chain: 0,
+        fence: 1,
+        window: 'weekly',
+        evidence: 'claude-cli-named',
+        resetsAt: now + 86400000,
+        turnEndedAt: now - 1000
+      },
+      now
+    )
+    expect((await service.getState()).claude?.weekly?.usedPercent).toBe(12)
+    revision++
+    vi.setSystemTime(now + 1000)
+    reportClaudeQuotaCut(
+      'late',
+      {
+        turnItemId: 'new',
+        chain: 0,
+        fence: 1,
+        window: 'weekly',
+        evidence: 'claude-cli-named',
+        resetsAt: now + 86400000,
+        turnEndedAt: now + 500
+      },
+      now + 1000
+    )
+    expect((await service.getState()).claude?.weekly?.usedPercent).toBe(12)
+    release()
+  } finally {
+    service.stop()
+    vi.useRealTimers()
+  }
+})
+
+it('does not infer or retain system-default exhaustion without a credential witness', () => {
+  const service = new TestService()
+  try {
+    const system = { accountId: null, runtime: 'host' as const, wslDistro: null }
+    service.setLiveUsageAccountResolver(() => ({
+      account: system,
+      credentialRevision: 0,
+      selectedOnHost: true
+    }))
+    expect(service.bindClaudeRateLimits('/fixture', null)).toBeUndefined()
+    const old = previous()
+    old.usageMetadata = { source: 'oauth', readingAccount: system }
+    expect(
+      service.merge(
+        { ...failure(), usageMetadata: { failureKind: 'rate-limited', attemptedAccount: system } },
+        old
+      ).weekly
+    ).toBeNull()
   } finally {
     service.stop()
   }

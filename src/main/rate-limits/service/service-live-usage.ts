@@ -28,7 +28,6 @@ type LiveUsageAccount = NonNullable<ReturnType<LiveUsageAccountResolver>>
 
 export abstract class RateLimitServiceLiveUsage extends RateLimitServiceFetchTargets {
   private readonly claudeSessionReports = new ClaudeLiveUsageSessionReports()
-  protected resolveLiveUsageAccount: LiveUsageAccountResolver = () => undefined
 
   ingestLiveClaudeRateLimits(event: ClaudeStatusLineRateLimits): void {
     this.acceptLiveClaudeRateLimits(event)
@@ -43,7 +42,8 @@ export abstract class RateLimitServiceLiveUsage extends RateLimitServiceFetchTar
       ? {
           configDir,
           home: event.configDir ?? undefined,
-          provenance: `profile:${slot.account.accountId}`,
+          provenance:
+            slot.account.accountId === null ? 'system' : `profile:${slot.account.accountId}`,
           readingAccount: slot.account
         }
       : this.lastClaudeAuthSnapshot
@@ -62,7 +62,7 @@ export abstract class RateLimitServiceLiveUsage extends RateLimitServiceFetchTar
       : this.state.claude === providerDisabledUsageSnapshot('claude')
         ? this.providerUsageGate.peekSuspendedReading('claude')
         : this.state.claude
-    const previous =
+    let previous =
       !slot ||
       isSameUsageSlot(
         cached?.usageMetadata?.readingAccount ?? cached?.usageMetadata?.attemptedAccount,
@@ -70,7 +70,18 @@ export abstract class RateLimitServiceLiveUsage extends RateLimitServiceFetchTar
       )
         ? cached
         : null
+    if (slot && previous && !this.claudeQuota.current(previous, event.configDir)) {
+      previous = null
+    }
     const now = Date.now()
+    if (
+      event.observedAt !== undefined &&
+      (!Number.isFinite(event.observedAt) ||
+        event.observedAt > now ||
+        (previous && previous.updatedAt >= event.observedAt))
+    ) {
+      return
+    }
     const reportHome =
       slot && configDir ? (liveUsageHomeKey(configDir) ?? configDir) : snapshot.configDir
     // Pair paneKey with sessionId so a conversation resumed in two panes cannot interleave into a fake reset.
@@ -122,6 +133,14 @@ export abstract class RateLimitServiceLiveUsage extends RateLimitServiceFetchTar
     const incomingWeekly = mapWindow(event.sevenDay, 10080)
     const freshSession = keepIfNewer('session', incomingSession, previous?.session)
     const freshWeekly = keepIfNewer('weekly', incomingWeekly, previous?.weekly)
+    if (slot) {
+      if (freshSession && freshSession === incomingSession) {
+        this.claudeQuota.remember(freshSession, slot)
+      }
+      if (freshWeekly && freshWeekly === incomingWeekly) {
+        this.claudeQuota.remember(freshWeekly, slot)
+      }
+    }
     if (reporterKey !== null) {
       sessionReports.remember(
         reporterKey,
@@ -158,7 +177,7 @@ export abstract class RateLimitServiceLiveUsage extends RateLimitServiceFetchTar
       snapshot.readingAccount ?? (sameLogin ? inherited.usageMetadata?.readingAccount : undefined)
     if (cacheId === null) {
       const priorLive =
-        this.liveClaudeUsage?.usageMetadata?.authProvenance === snapshot.provenance
+        previous && this.liveClaudeUsage?.usageMetadata?.authProvenance === snapshot.provenance
           ? withoutResetWindows(this.liveClaudeUsage, now)
           : null
       this.liveClaudeUsage = {

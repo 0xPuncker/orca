@@ -11,6 +11,7 @@ export const AGENT_SESSION_USAGE_LIMIT_WINDOWS = [
 export type AgentSessionUsageLimitWindow = (typeof AGENT_SESSION_USAGE_LIMIT_WINDOWS)[number]
 
 export type AgentSessionUsageLimit = {
+  evidence?: 'claude-cli-named'
   window?: AgentSessionUsageLimitWindow
   /** Epoch ms. Absent when the provider gave none, or any limit it hit had none. */
   resetsAt?: number
@@ -40,8 +41,13 @@ export function readAgentSessionUsageLimit(value: unknown): AgentSessionUsageLim
     typeof record.resetsAt === 'number' && Number.isFinite(record.resetsAt) && record.resetsAt > 0
       ? record.resetsAt
       : undefined
+  const evidence = record.evidence === 'claude-cli-named' ? record.evidence : undefined
   return window || resetsAt
-    ? { ...(window ? { window } : {}), ...(resetsAt ? { resetsAt } : {}) }
+    ? {
+        ...(window ? { window } : {}),
+        ...(resetsAt ? { resetsAt } : {}),
+        ...(evidence ? { evidence } : {})
+      }
     : undefined
 }
 

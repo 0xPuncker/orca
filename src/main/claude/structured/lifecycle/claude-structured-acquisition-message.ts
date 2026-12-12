@@ -1,3 +1,4 @@
+import { bindClaudeQuotaCut } from '../../../native-chat/agent-session-wire/observations/structured-agent-session-claude-quota'
 import type { ClaudeStreamJsonConnectionHandlers } from '../../claude-stream-json-connection'
 import type { StructuredAgentSessionAcquireInput } from '../../../native-chat/agent-session-wire/providers/structured-agent-session-adapter'
 import type { ClaudeStatusLineWindow } from '../../../../shared/agent-usage/rate-limits/claude-statusline-rate-limits'
@@ -85,7 +86,7 @@ export function withClaudeAcquisitionUsage<T extends ClaudeStructuredLaunch>(
   input: StructuredAgentSessionAcquireInput,
   bind: ClaudeStructuredSessionAdapterDeps['bindAccountRateLimits'],
   launch: T
-): T & { reportUsage?: (message: Record<string, unknown>) => void } {
+): T & { reportUsage?: (message: Record<string, unknown>) => void; revokeQuotaCut?: () => void } {
   if (
     !bind ||
     input.launch?.location.executionHostId !== 'local' ||
@@ -96,15 +97,22 @@ export function withClaudeAcquisitionUsage<T extends ClaudeStructuredLaunch>(
     return launch
   }
   const recipe = launch.accountRecipe
-  if (recipe?.route !== 'managed') {
+  if (!recipe) {
     return launch
   }
-  const report = bind(recipe.home, recipe.accountId)
+  const report = bind(recipe.home, recipe.route === 'managed' ? recipe.accountId : null)
   if (!report) {
     return launch
   }
+  const revokeQuotaCut = bindClaudeQuotaCut(
+    input.identity.sessionId,
+    input.fence,
+    recipe.home,
+    report
+  )
   return {
     ...launch,
+    revokeQuotaCut,
     reportUsage(message) {
       if (message.type === 'rate_limit_event' && isRootClaudeFrame(message)) {
         const windows = readClaudeRateLimitEventWindows(message)
@@ -129,6 +137,7 @@ export function withoutKeptClaudeUsage<
     onReattach() {
       // Replay has no proof that the kept process used this launch's credentials.
       delete launch?.reportUsage
+      launch?.revokeQuotaCut?.()
       return handlers.onReattach?.()
     }
   }

@@ -31,12 +31,13 @@ import type {
 import { HOST_SYSTEM_DEFAULT_USAGE_IDS } from '../../../shared/agent-accounts/host-system-default-usage'
 import type { ClaudeStatusLineRateLimits } from '../../../shared/agent-usage/rate-limits/claude-statusline-rate-limits'
 import { keepLiveClaudeOnMissingOAuthScope, mergeFetchAlongsideLive } from './service-live-merge'
+import { withSignOutVerdict } from './service-result-policy'
 
 type LiveUsageAccount = NonNullable<ReturnType<LiveUsageAccountResolver>>
 
 export abstract class RateLimitServiceFetchPolicy extends RateLimitServiceLiveUsage {
   setLiveUsageAccountResolver(resolver: LiveUsageAccountResolver): void {
-    this.resolveLiveUsageAccount = resolver
+    this.claudeQuota.resolve = resolver
   }
 
   private bindUsage<T>(
@@ -44,22 +45,20 @@ export abstract class RateLimitServiceFetchPolicy extends RateLimitServiceLiveUs
     home: string,
     receive: (event: T, slot: LiveUsageAccount) => void
   ): ((event: T) => void) | undefined {
-    const launched = this.resolveLiveUsageAccount(provider, home)
+    const launched = this.claudeQuota.resolve(provider, home)
     if (!launched?.account.accountId) {
       return undefined
     }
     return (event) => {
-      if (
-        !this.accountUsageDeltasEnabled() ||
-        this.publicationStopped ||
-        !this.isProviderUsageEnabled(provider)
-      ) {
+      if (this.publicationStopped || !this.isProviderUsageEnabled(provider)) {
         return
       }
-      const current = this.resolveLiveUsageAccount(provider, home)
+      const current = this.claudeQuota.resolve(provider, home)
       if (
         current?.account.accountId === launched.account.accountId &&
-        current.credentialRevision === launched.credentialRevision
+        current.credentialRevision === launched.credentialRevision &&
+        (this.accountUsageDeltasEnabled() || (provider === 'claude' && current.selectedOnHost)) &&
+        (current.account.accountId !== null || current.selectedOnHost)
       ) {
         receive(event, current)
       }
@@ -68,7 +67,7 @@ export abstract class RateLimitServiceFetchPolicy extends RateLimitServiceLiveUs
 
   bindClaudeRateLimits(
     home: string,
-    accountId: string
+    accountId: string | null
   ): ((event: ClaudeStatusLineRateLimits) => void) | undefined {
     return this.bindUsage<ClaudeStatusLineRateLimits>('claude', home, (event, slot) => {
       if (slot.account.accountId === accountId) {
@@ -181,7 +180,8 @@ export abstract class RateLimitServiceFetchPolicy extends RateLimitServiceLiveUs
       !isClaudeNonSubscriptionUsage(fresh) &&
       current &&
       !hasKnownProvenanceChange(current, fresh) &&
-      this.isLiveClaudeUsageFresh(current)
+      this.isLiveClaudeUsageFresh(current) &&
+      this.claudeQuota.current(current, this.lastClaudeAuthSnapshot?.configDir)
     ) {
       const retryAtMs = fresh.usageMetadata?.retryAtMs
       return retryAtMs
@@ -208,14 +208,31 @@ export abstract class RateLimitServiceFetchPolicy extends RateLimitServiceLiveUs
     )
   }
 
+  protected applyInactiveClaudeStalePolicy(
+    fresh: ProviderRateLimits,
+    previous: ProviderRateLimits | null,
+    current: LiveUsageAccount | undefined,
+    captured: LiveUsageAccount | undefined
+  ): ProviderRateLimits {
+    const prior = this.claudeQuota.prepareSlot(fresh, previous, current, captured)
+    return withSignOutVerdict(this.mergeWithPrevious(fresh, prior), fresh, prior)
+  }
+
   protected mergeInactiveClaudeFetch(
     fresh: ProviderRateLimits,
     before: ProviderRateLimits | null,
     current: ProviderRateLimits | null,
-    startedAt: number
+    startedAt: number,
+    captured: LiveUsageAccount | undefined
   ): ProviderRateLimits {
-    if (!current || current === before) {
-      return this.applyStalePolicy(fresh, before)
+    const slot =
+      fresh.usageMetadata?.attemptedAccount?.accountId ??
+      fresh.usageMetadata?.readingAccount?.accountId
+    const latest = slot ? this.claudeQuota.resolve.forAccount?.('claude', slot) : undefined
+    const apply = (next: ProviderRateLimits, prior: ProviderRateLimits | null) =>
+      this.applyInactiveClaudeStalePolicy(next, prior, latest, captured)
+    if (!current || current === before || !this.claudeQuota.matches(current, latest)) {
+      return apply(fresh, before)
     }
     const liveAccount = current.usageMetadata?.readingAccount
     const fetchedAccount = fresh.usageMetadata?.readingAccount
@@ -231,7 +248,7 @@ export abstract class RateLimitServiceFetchPolicy extends RateLimitServiceLiveUs
     // Completion does not timestamp the provider's sample. A reused reading can be older still.
     const fetchedObservedAt = Math.min(startedAt, fresh.updatedAt)
     if (current.updatedAt < fetchedObservedAt) {
-      return this.applyStalePolicy(fresh, before)
+      return apply(fresh, before)
     }
     const live = withoutResetWindows(current, Date.now())
     // Native receipts only observe session/weekly. The shared merge distinguishes those changes
@@ -247,14 +264,19 @@ export abstract class RateLimitServiceFetchPolicy extends RateLimitServiceLiveUs
         }
       },
       before,
-      live
+      live,
+      apply
     )
   }
 
   protected applyFetchAlongsideLive(
     fresh: ProviderRateLimits,
     before: ProviderRateLimits | null,
-    current: ProviderRateLimits | null
+    current: ProviderRateLimits | null,
+    apply: (next: ProviderRateLimits, previous: ProviderRateLimits | null) => ProviderRateLimits = (
+      next,
+      previous
+    ) => this.applyStalePolicy(next, previous)
   ): ProviderRateLimits {
     return mergeFetchAlongsideLive({
       fresh,
@@ -262,7 +284,7 @@ export abstract class RateLimitServiceFetchPolicy extends RateLimitServiceLiveUs
       current,
       claudeResetInFlight: this.claudeResetInFlight,
       now: Date.now(),
-      applyStalePolicy: (next, prev) => this.applyStalePolicy(next, prev)
+      applyStalePolicy: apply
     })
   }
 
@@ -296,5 +318,6 @@ export abstract class RateLimitServiceFetchPolicy extends RateLimitServiceLiveUs
       this.liveClaudeUsage = null
     }
     this.lastClaudeAuthSnapshot = snapshot
+    this.claudeQuota.capture(snapshot.configDir)
   }
 }
