@@ -111,8 +111,10 @@ export async function updateBotGroup(
         // A remote member answers when mentioned or in "all"; the default stays on this computer.
         throw new BotFailureError('groupReplierGone')
       }
+      const botToolsOff = input.botToolsOff ?? previous.botToolsOff === true
       return await retireMembers(groups, {
         ...previous,
+        botToolsOff: botToolsOff || undefined,
         name: input.name ?? previous.name,
         members: roster(previous.members, joining[0] ?? []),
         remoteMembers: remoteMembers.length > 0 ? remoteMembers : undefined,

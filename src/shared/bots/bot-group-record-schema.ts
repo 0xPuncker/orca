@@ -123,6 +123,9 @@ export const BotGroupSchema = lazyZodSchema(() =>
     formerSessionIds: FormerSessionIds,
     threads: z.array(BotGroupThreadSchema).optional(),
     replyMode: BotGroupReplyMode,
+    /** Its members launch without their bots' tools (own and host MCP servers) in this group's
+     *  rooms. Absent keeps every tool, as before. */
+    botToolsOff: z.boolean().optional().catch(undefined),
     /** Listed beside the record, never in it: its place in the sidebar, set by a drag. */
     sidebarOrder: z.number().int().nonnegative().optional(),
     /** Listed beside the record, never in it. Older hosts list neither. */

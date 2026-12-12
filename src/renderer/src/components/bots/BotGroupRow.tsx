@@ -24,6 +24,7 @@ import { botErrorMessage } from './bot-presentation'
 import { botGroupFaces } from '../../../../shared/bots/bot-group-face-layout'
 import { BotGroupFaces } from './BotGroupFaces'
 import { BotSidebarPinMenuItem } from './BotSidebarPinMenuItem'
+import { BotGroupToolsMenuItem } from './BotGroupToolsMenuItem'
 import { BotGroupFavoriteMenuItem, BotSidebarPlacementMark } from './BotSidebarPlacementMarks'
 import { botSidebarEntryKey } from './bot-sidebar-entry-keys'
 
@@ -115,6 +116,7 @@ export function BotGroupRow({
           </ContextMenuItem>
           <BotGroupFavoriteMenuItem entryId={botSidebarEntryKey(group)} />
           <BotSidebarPinMenuItem entryId={botSidebarEntryKey(group)} />
+          <BotGroupToolsMenuItem group={group} />
         </>
       }
       menuFooter={
