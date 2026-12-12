@@ -85,6 +85,7 @@ it.each([
         bundle: true,
         platform: 'node',
         format: 'cjs',
+        sourcemap: 'inline',
         logLevel: 'silent',
         plugins: [
           {
@@ -95,13 +96,21 @@ it.each([
                 const before = `} catch {
         throw botHomeRecoveryError('indeterminate')`
                 const after = `} catch (error) {
-        const trace = error instanceof Error ? (error.stack ?? '').split('\\n').slice(1, 5).map((line) => /at ([\\w.]+)/.exec(line)?.[1]).filter(Boolean) : []
+        const trace = error instanceof Error ? (error.stack ?? '').split('\\n').slice(1, 5).map((line) => { const match = /at ([\\w.]+).*:(\\d+):(\\d+)\\)?$/.exec(line); return match ? match[1] + ':' + match[2] + ':' + match[3] : null }).filter(Boolean) : []
         console.error('[synthetic recovery diagnostic]', error instanceof Error && 'code' in error ? error.code : 'none', trace.join(' > '))
         throw botHomeRecoveryError('indeterminate')`
                 if (source.split(before).length !== 3) {
                   throw new Error('test diagnostic seam changed')
                 }
-                return { contents: source.replaceAll(before, after), loader: 'ts' }
+                return {
+                  contents: source
+                    .replaceAll(before, after)
+                    .replace(
+                      "installWorkerSendLedger('orca-profile-state-writer')",
+                      "process.setSourceMapsEnabled(true); installWorkerSendLedger('orca-profile-state-writer')"
+                    ),
+                  loader: 'ts'
+                }
               })
             }
           }
