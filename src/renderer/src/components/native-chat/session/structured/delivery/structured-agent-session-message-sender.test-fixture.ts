@@ -16,10 +16,14 @@ const mocks: MessageSenderFixtureMocks = vi.hoisted(() => ({
 }))
 
 vi.mock('../../../../../runtime/native-chat/requests/structured-agent-session-call', () => ({
-  callStructuredAgentSession: (...args: unknown[]) => {
-    const options = args[3] as { beforeSend?: () => void } | undefined
+  callStructuredAgentSession: (
+    target: unknown,
+    method: unknown,
+    params?: unknown,
+    options?: { beforeSend?: () => void }
+  ) => {
     options?.beforeSend?.()
-    return mocks.call(...args)
+    return mocks.call(target, method, params, options)
   }
 }))
 
