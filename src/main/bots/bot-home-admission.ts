@@ -1,4 +1,5 @@
 import { createHash } from 'node:crypto'
+import { BOT_HOME_COORDINATION_DIRECTORY } from '../../shared/bots/bot-folder-name'
 import { constants } from 'node:fs'
 import { lstat, mkdir, open, realpath } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
@@ -35,7 +36,7 @@ export async function resolveBotHomeCoordinationRoot(
     if (expected && (identity.device !== expected.device || identity.inode !== expected.inode)) {
       throw new Error('bot_home_root_mismatch')
     }
-    return { path: join(physical, '.orca-coordination'), identity }
+    return { path: join(physical, BOT_HOME_COORDINATION_DIRECTORY), identity }
   } finally {
     await opened.close()
   }

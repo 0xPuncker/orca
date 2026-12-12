@@ -1,3 +1,15 @@
+export const BOT_HOME_COORDINATION_DIRECTORY = '.orca-coordination'
+
+/** Never treat the coordination directory, including Windows aliases, as a home. */
+export function isBotHomeCoordinationFolder(folder: unknown): boolean {
+  if (typeof folder !== 'string') {
+    return false
+  }
+  return folder
+    .split(/[\\/]/u)
+    .some((part) => part.replace(/[. ]+$/u, '').toLowerCase() === BOT_HOME_COORDINATION_DIRECTORY)
+}
+
 // A bot home's folder name, from its display name.
 const WINDOWS_RESERVED_NAME = /^(con|prn|aux|nul|com\d|lpt\d)$/
 
