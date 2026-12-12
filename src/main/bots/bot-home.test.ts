@@ -10,6 +10,7 @@ import {
   botsRootFolder,
   isBotsProjectGroup,
   localBotHomeFilesystem as fs,
+  sharedAvatarBotsRoot,
   writeBotHome
 } from './bot-home'
 import { connectorStateFolder } from './profile-state-root'
@@ -108,6 +109,18 @@ describe('bot home', () => {
 })
 
 describe('bot folder names', () => {
+  it('finds shared avatar homes for Orca Dev without moving bot or connector state', () => {
+    const home = join('home', 'me')
+    const appData = join(home, 'Library', 'Application Support')
+    const userData = join(appData, 'Orca Dev')
+    const paths = { home, appData, userData }
+    expect(botsRootFolder(paths)).toBe(join(userData, 'bots'))
+    expect(connectorStateFolder('telegram', userData, { home, appData })).toBe(
+      join(userData, 'telegram')
+    )
+    expect(sharedAvatarBotsRoot(paths)).toBe(join(home, '.orca', 'bots'))
+    expect(sharedAvatarBotsRoot({ ...paths, userData: join(appData, 'isolated') })).toBeNull()
+  })
   it.each([
     ['Reviewer', 'reviewer'],
     ['PR Reviewer (Jane)', 'pr-reviewer-jane'],

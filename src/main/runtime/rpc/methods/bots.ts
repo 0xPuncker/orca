@@ -87,6 +87,7 @@ export const BOT_METHODS = [
     // null with a window (an older host omits it, so the CLI can't tell which).
     handler: async (_params, context) => {
       const { runtime } = context
+      await runtime.bots.reconcileHomePictures?.()
       const listing = runtime.bots.listing()
       const share = botShareScopedView(context)
       const scope = botShareScopeOf(context)

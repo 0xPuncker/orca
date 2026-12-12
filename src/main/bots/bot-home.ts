@@ -14,6 +14,7 @@ import { getDiskBaselineSignature } from '../../shared/file-write/disk-baseline-
 import { writeLocalTextFileWithDiskPrecondition } from '../filesystem/local-file-io/local-disk-write-precondition'
 import { durableWriteTempPath, writeFileDurable } from '../filesystem/durable-file-write'
 import { getCanonicalUserDataPath } from '../persistence/loading-store/user-data-path'
+import { CUSTOM_BUILD_APP_NAME } from '../custom-build/custom-build-name'
 import { profileStateRoot, type ProfileStatePaths } from './profile-state-root'
 
 /** The disk a bot home lives on; only this computer's today, an SSH/WSL adapter later. */
@@ -95,6 +96,13 @@ export type BotsRootPaths = ProfileStatePaths
  *  data folder, so isolated runs never write into the real setup. */
 export function botsRootFolder(paths: BotsRootPaths = currentBotsRootPaths()): string {
   return join(profileStateRoot(paths), 'bots')
+}
+
+export function sharedAvatarBotsRoot(paths: BotsRootPaths = currentBotsRootPaths()): string | null {
+  const normalize = (path: string): string => normalizeRuntimePathForComparison(path).toLowerCase()
+  return normalize(paths.userData) === normalize(join(paths.appData, CUSTOM_BUILD_APP_NAME))
+    ? join(paths.home, '.orca', 'bots')
+    : null
 }
 
 function currentBotsRootPaths(): BotsRootPaths {
