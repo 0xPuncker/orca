@@ -1,6 +1,5 @@
 import {
   PLUGIN_COMPOSER_DEFAULT_KEY,
-  isNonEmptyComposerSelection,
   type PluginComposerSelection,
   type PluginComposerSelectionMap,
   type PluginComposerSelectionPatch,
@@ -38,7 +37,7 @@ export class PluginComposerSelectionState {
       ...(patch.reason !== undefined ? { reason: patch.reason } : {})
     }
     const pluginEntries = { ...existing }
-    if (!isNonEmptyComposerSelection(nextEntry)) {
+    if (Object.keys(nextEntry).length === 1) {
       delete pluginEntries[key]
     } else {
       // Bound per-plugin entries so a looping worker cannot grow memory unboundedly.
@@ -61,6 +60,19 @@ export class PluginComposerSelectionState {
     }
     this.selections = nextSelections
     this.bumpAndEmit()
+  }
+
+  clearIfStopped(pluginKey: string, state: string): void {
+    if (state !== 'running') {
+      this.clearPlugin(pluginKey)
+    }
+  }
+
+  clearPlugin(pluginKey: string): void {
+    const revision = this.revisions.get(pluginKey)
+    if (revision !== undefined) {
+      this.clearSelection(pluginKey, revision)
+    }
   }
 
   clearSelection(pluginKey: string, revision: string, workspaceId?: string | null): void {
