@@ -1,3 +1,6 @@
+import { useState } from 'react'
+import { NativeChatComposerField } from '../../../composer/editor/NativeChatComposerField'
+import { useNativeChatHarnessSwitch } from '../structured/use-native-chat-harness-switch'
 import { defineFixture } from '../../../../../component-fixtures/component-fixture'
 import type { AgentPickerEntry } from '../../../../../../../shared/agent-launch/picker/agent-launch-picker'
 import type {
@@ -182,3 +185,79 @@ export const pendingNextTurn = defineFixture({
     />
   )
 })
+
+function PluginSyncFrame(): React.JSX.Element {
+  const [policy, setPolicy] = useState<'first' | 'second' | 'off'>('first')
+  const [draft, setDraft] = useState('')
+  const selection =
+    policy === 'first'
+      ? { agent: 'codex', model: 'gpt-6.2-sol', effort: 'high', mode: 'observe' as const }
+      : policy === 'second'
+        ? {
+            agent: 'antigravity',
+            model: 'gemini-4-neon-medium',
+            effort: 'medium',
+            mode: 'observe' as const
+          }
+        : null
+  const harness = useNativeChatHarnessSwitch({
+    sessionId: 'fixture-plugin-sync',
+    target: { kind: 'local' },
+    activeAgent: 'claude',
+    transportEnabled: true,
+    pluginSelection: selection
+  })
+  return (
+    <div>
+      <button onClick={() => setPolicy('first')}>First policy</button>
+      <button onClick={() => setPolicy('second')}>Second policy</button>
+      <button onClick={() => setPolicy('off')}>Disable policy</button>
+      <NativeChatComposerField
+        draftScopeKey="fixture:plugin-sync"
+        textareaRef={{ current: null }}
+        draft={draft}
+        disabled={false}
+        hasPty
+        canSend
+        autocomplete={{ mode: 'none' }}
+        mentionFiles={{ files: [], loading: false, failed: false }}
+        activeSuggestion={0}
+        notices={[]}
+        imageAttachments={[]}
+        sendButtonDisabled
+        isWorking={false}
+        hasDraft={Boolean(draft)}
+        attachDisabled={false}
+        dictationDisabled={false}
+        isDictating={false}
+        isDictationHoldMode={false}
+        imeEnterGesture={{
+          isComposing: () => false,
+          ownsKeyDown: () => false,
+          reset: () => {},
+          setComposing: () => {}
+        }}
+        onDraftChange={setDraft}
+        onTextareaSelect={() => {}}
+        onKeyDown={() => {}}
+        onImeSettled={() => {}}
+        onPaste={() => {}}
+        pickerListboxId="fixture-plugin-picker"
+        onChoosePickerItem={() => {}}
+        onRetrySkills={() => {}}
+        onChooseMentionFile={() => {}}
+        onRemoveImageAttachment={() => {}}
+        onAttach={() => {}}
+        onDictationToggle={() => {}}
+        onDictationHoldStart={() => {}}
+        onDictationHoldEnd={() => {}}
+        onSend={() => {}}
+        sessionOptionsSurface={null}
+        sessionOptionsSnapshot={[]}
+      />
+      {harness ? <SwitcherFrame harnessSwitch={{ ...harness, entries: sampleEntries }} /> : null}
+    </div>
+  )
+}
+
+export const pluginSync = defineFixture({ width: 640, render: () => <PluginSyncFrame /> })
