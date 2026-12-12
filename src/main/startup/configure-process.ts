@@ -19,6 +19,7 @@ import {
   readPersistedHttp1CompatibilityMode
 } from './network-compatibility/http1-compatibility-profile-state'
 import { declineBackgroundClientCertificates } from './network-compatibility/background-client-certificate-guard'
+import { CUSTOM_BUILD_APP_NAME, isCustomBuild } from '../custom-build/custom-build-identity'
 
 const DEV_PARENT_SHUTDOWN_GRACE_MS = 3000
 const HTTP1_COMPATIBILITY_ENV_VAR = 'ORCA_DISABLE_HTTP2'
@@ -215,6 +216,10 @@ export function configureDevUserDataPath(isDev: boolean): void {
   }
 
   if (!isDev) {
+    if (isCustomBuild()) {
+      // Own profile, so a custom build never opens the official app's data.
+      app.setPath('userData', join(app.getPath('appData'), CUSTOM_BUILD_APP_NAME))
+    }
     return
   }
   const overrideUserDataPath = process.env.ORCA_DEV_USER_DATA_PATH
