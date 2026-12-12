@@ -323,3 +323,15 @@ describe('pushed composer selection lifetime', () => {
     expect(state.snapshot().selections).toEqual({})
   })
 })
+
+describe('resolver participant revisions', () => {
+  it('changes only when the approved resolver set changes', () => {
+    const state = new PluginComposerSelectionState()
+    state.reconcilePlugins(() => null, { hasHook: true, fingerprint: 'first' })
+    const generation = state.snapshot().resolverGeneration
+    state.refresh()
+    expect(state.snapshot().resolverGeneration).toBe(generation)
+    state.reconcilePlugins(() => null, { hasHook: true, fingerprint: 'second' })
+    expect(state.snapshot().resolverGeneration).toBe((generation ?? 0) + 1)
+  })
+})

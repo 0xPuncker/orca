@@ -15,6 +15,7 @@ export class PluginComposerSelectionState {
   private selections: PluginComposerSelectionMap = {}
   private hasResolverHook = false
   private resolverHookFingerprint = ''
+  private resolverGeneration = 0
   private readonly revisions = new Map<string, string>()
   private readonly listeners = new Set<(snapshot: PluginComposerSelectionSnapshot) => void>()
 
@@ -129,6 +130,7 @@ export class PluginComposerSelectionState {
     ) {
       this.hasResolverHook = resolverHookState.hasHook
       this.resolverHookFingerprint = resolverHookState.fingerprint
+      this.resolverGeneration += 1
       changed = true
     }
     if (changed) {
@@ -140,7 +142,8 @@ export class PluginComposerSelectionState {
     return {
       version: this.version,
       selections: this.selections,
-      hasResolverHook: this.hasResolverHook
+      hasResolverHook: this.hasResolverHook,
+      resolverGeneration: this.resolverGeneration
     }
   }
 
