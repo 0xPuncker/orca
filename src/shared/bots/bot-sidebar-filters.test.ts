@@ -70,11 +70,7 @@ describe('Bots host filter', () => {
 describe('Bot options saved and relayed values', () => {
   it('reads a value saved before Hide sleeping bots, and junk, as defaults', () => {
     const old = { sortBy: 'recent', hidePausedBots: true, hideSleepingWorkers: false }
-    expect(normalizeBotSidebarView(old)).toEqual({
-      ...old,
-      hideSleepingBots: false,
-      hideSharedBots: false
-    })
+    expect(normalizeBotSidebarView(old)).toEqual({ ...DEFAULT_BOT_SIDEBAR_VIEW, ...old })
     expect(normalizeBotSidebarView({ sortBy: 'future', hideSleepingBots: 'yes' })).toEqual(
       DEFAULT_BOT_SIDEBAR_VIEW
     )

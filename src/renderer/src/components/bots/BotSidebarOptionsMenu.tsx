@@ -1,5 +1,5 @@
 import React from 'react'
-import { GitBranch, Moon, Pause, Users } from 'lucide-react'
+import { GitBranch, Moon, Pause, Users, UsersRound } from 'lucide-react'
 import { DropdownMenuSeparator } from '@/components/ui/dropdown-menu'
 import { FilterToggleRow } from '@/components/sidebar/worktree-list/controls/FilterToggleRow'
 import { OptionChoiceSubmenu } from '@/components/sidebar/worktree-list/controls/OptionChoiceSubmenu'
@@ -127,6 +127,12 @@ export function BotSidebarOptionsMenu({
         choices={choices}
         value={view.sortBy}
         onChange={(sortBy) => setView({ sortBy })}
+      />
+      <FilterToggleRow
+        icon={<UsersRound className="size-3.5" />}
+        label={t('bots.options.groupsFirst', 'Group chats first')}
+        checked={view.groupsFirst}
+        onChange={(groupsFirst) => setView({ groupsFirst })}
       />
       <DropdownMenuSeparator />
       <SectionHeading section="filters" />

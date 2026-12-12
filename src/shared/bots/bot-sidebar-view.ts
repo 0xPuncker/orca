@@ -25,6 +25,27 @@ export type BotSidebarView = {
   hideSharedBots: boolean
   /** A bot's worker lines with nothing running drop off, as the projects' Hide sleeping. */
   hideSleepingWorkers: boolean
+  /** Group chats list before bots; each part keeps the sort. */
+  groupsFirst: boolean
+  /** Rows the owner pinned, listed above the rest in pin order. */
+  pinnedIds: string[]
+}
+
+// Bounds a relayed or hand-edited list; far above any real sidebar.
+const MAX_SIDEBAR_IDS = 500
+
+/** Saved ids, strings only, each once, in their saved order. */
+export function normalizeSidebarIds(value: unknown): string[] {
+  if (!Array.isArray(value)) {
+    return []
+  }
+  const ids = value.filter((id): id is string => typeof id === 'string' && id.length > 0)
+  return [...new Set(ids)].slice(0, MAX_SIDEBAR_IDS)
+}
+
+/** `ids` with `id` added at the end, or taken out when already there. */
+export function toggledSidebarId(ids: readonly string[], id: string): string[] {
+  return ids.includes(id) ? ids.filter((other) => other !== id) : [...ids, id]
 }
 
 export const DEFAULT_BOT_SIDEBAR_VIEW: BotSidebarView = {
@@ -32,7 +53,9 @@ export const DEFAULT_BOT_SIDEBAR_VIEW: BotSidebarView = {
   hidePausedBots: false,
   hideSleepingBots: false,
   hideSharedBots: false,
-  hideSleepingWorkers: false
+  hideSleepingWorkers: false,
+  groupsFirst: false,
+  pinnedIds: []
 }
 
 /** Saved or relayed options, any missing or unknown field at its default. */
@@ -45,7 +68,9 @@ export function normalizeBotSidebarView(value: unknown): BotSidebarView {
     hidePausedBots: saved.hidePausedBots === true,
     hideSleepingBots: saved.hideSleepingBots === true,
     hideSharedBots: saved.hideSharedBots === true,
-    hideSleepingWorkers: saved.hideSleepingWorkers === true
+    hideSleepingWorkers: saved.hideSleepingWorkers === true,
+    groupsFirst: saved.groupsFirst === true,
+    pinnedIds: normalizeSidebarIds(saved.pinnedIds)
   }
 }
 
@@ -71,8 +96,32 @@ export function withoutSharedBots<E extends { kind: 'bot' | 'group' }>(
 }
 
 type ArrangedEntry =
-  | { kind: 'bot'; bot: { name: string; paused: boolean; createdAt?: unknown } }
-  | { kind: 'group'; group: { name: string; createdAt?: unknown } }
+  | { kind: 'bot'; id?: string; bot: { name: string; paused: boolean; createdAt?: unknown } }
+  | { kind: 'group'; id?: string; group: { name: string; createdAt?: unknown } }
+
+/** Pinned rows first in pin order, then (with Groups first) group chats, then the rest; stable. */
+function withOwnerPlacement<E extends ArrangedEntry>(entries: E[], view: BotSidebarView): E[] {
+  const pinRank = new Map(view.pinnedIds.map((id, index) => [id, index]))
+  if (pinRank.size === 0 && !view.groupsFirst) {
+    return entries
+  }
+  const tier = (entry: E): number =>
+    entry.id !== undefined && pinRank.has(entry.id)
+      ? 0
+      : view.groupsFirst && entry.kind === 'group'
+        ? 1
+        : 2
+  return entries
+    .map((entry, index) => ({ entry, index, tier: tier(entry) }))
+    .sort(
+      (left, right) =>
+        left.tier - right.tier ||
+        (left.tier === 0
+          ? pinRank.get(left.entry.id!)! - pinRank.get(right.entry.id!)!
+          : left.index - right.index)
+    )
+    .map(({ entry }) => entry)
+}
 
 export type BotSidebarEntryActivity = {
   /** What its row shows the owner, as the folded preview reads a bot: Needs you, unread or working. */
@@ -112,18 +161,21 @@ export function arrangeBotSidebarEntries<E extends ArrangedEntry>(
         (!view.hideSleepingBots || !activity(entry).asleep))
   )
   if (view.sortBy === 'manual') {
-    return shown
+    return withOwnerPlacement(shown, view)
   }
   const name = (entry: E): string => (entry.kind === 'bot' ? entry.bot.name : entry.group.name)
   if (view.sortBy === 'name') {
     const collator = new Intl.Collator(undefined, { sensitivity: 'base' })
-    return shown
-      .map((entry, index) => ({ entry, index }))
-      .sort(
-        (left, right) =>
-          collator.compare(name(left.entry), name(right.entry)) || left.index - right.index
-      )
-      .map(({ entry }) => entry)
+    return withOwnerPlacement(
+      shown
+        .map((entry, index) => ({ entry, index }))
+        .sort(
+          (left, right) =>
+            collator.compare(name(left.entry), name(right.entry)) || left.index - right.index
+        )
+        .map(({ entry }) => entry),
+      view
+    )
   }
   // Agent Activity ranks as the folded preview and the projects' order do: Needs you, unread, working, idle.
   const ranked = shown.map((entry, index) => {
@@ -135,12 +187,15 @@ export function arrangeBotSidebarEntries<E extends ArrangedEntry>(
       activityAt: botSidebarEntryRecency(entry, activityAt)
     }
   })
-  return ranked
-    .sort(
-      (left, right) =>
-        left.priority - right.priority ||
-        right.activityAt - left.activityAt ||
-        left.index - right.index
-    )
-    .map(({ entry }) => entry)
+  return withOwnerPlacement(
+    ranked
+      .sort(
+        (left, right) =>
+          left.priority - right.priority ||
+          right.activityAt - left.activityAt ||
+          left.index - right.index
+      )
+      .map(({ entry }) => entry),
+    view
+  )
 }
