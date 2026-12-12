@@ -208,15 +208,9 @@ export function useWorkspacePluginComposerSelection(
 /** Recheck the outgoing agent after asynchronous send preparation. */
 export function usePluginComposerSendGuard(
   target: PluginComposerWorkspaceTarget,
-  activeAgent: string
+  activeAgent: string,
+  alive: { current: boolean }
 ) {
-  const alive = useRef(true)
-  useEffect(() => {
-    alive.current = true
-    return () => {
-      alive.current = false
-    }
-  }, [])
   const latest = useRef({ target, activeAgent })
   const expected = JSON.stringify({ target, activeAgent })
   useLayoutEffect(() => {
@@ -225,6 +219,17 @@ export function usePluginComposerSendGuard(
   return useCallback(
     async (agent: string): Promise<() => boolean> => {
       for (let attempt = 0; attempt < 3; attempt++) {
+        const readSnapshot = window.api?.plugins?.composerSelectionState
+        if (readSnapshot) {
+          try {
+            const fresh = await readSnapshot()
+            usePluginComposerSelectionStore.setState((state) =>
+              fresh.version > state.snapshot.version ? { snapshot: fresh } : state
+            )
+          } catch {
+            // A disconnected plugin host keeps its last known snapshot.
+          }
+        }
         const snapshot = usePluginComposerSelectionStore.getState().snapshot
         if (!snapshot.hasResolverHook && Object.keys(snapshot.selections).length === 0) {
           return () => snapshot === usePluginComposerSelectionStore.getState().snapshot
@@ -260,6 +265,6 @@ export function usePluginComposerSendGuard(
       }
       return () => false
     },
-    [expected]
+    [alive, expected]
   )
 }

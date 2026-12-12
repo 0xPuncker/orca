@@ -1,3 +1,4 @@
+import { useNativeChatPaneMountedRef } from '@/components/native-chat/pane/ownership/native-chat-pane-lifetime'
 import { useNativeChatHarnessSwitch } from './use-native-chat-harness-switch'
 import {
   usePluginComposerWorkspaceTarget,
@@ -89,6 +90,7 @@ export function usePluginAwareHarnessSwitch(
   const selection = useWorkspacePluginComposerSelection(target)
   usePluginComposerOptionSync({ ...args, pluginSelection: selection })
   const harnessSwitch = useNativeChatHarnessSwitch({ ...args, pluginSelection: selection })
-  const composerSendGuard = usePluginComposerSendGuard(target, args.activeAgent)
+  const alive = useNativeChatPaneMountedRef()
+  const composerSendGuard = usePluginComposerSendGuard(target, args.activeAgent, alive)
   return { harnessSwitch, composerSendGuard }
 }

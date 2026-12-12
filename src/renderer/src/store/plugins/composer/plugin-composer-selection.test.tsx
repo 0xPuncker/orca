@@ -181,7 +181,7 @@ it('rechecks a changed policy and rejects a stale context before issuing a send'
     snapshot: { version: 1, selections: {}, hasResolverHook: true }
   })
   const { result, rerender, unmount } = renderHook(
-    ({ workspaceId }) => usePluginComposerSendGuard({ workspaceId }, 'claude'),
+    ({ workspaceId }) => usePluginComposerSendGuard({ workspaceId }, 'claude', { current: true }),
     { initialProps: { workspaceId: 'one' } }
   )
   const pending = result.current('claude')
@@ -217,7 +217,7 @@ it('leaves advisory and disabled policy unrestricted', async () => {
     }
   })
   const { result, unmount } = renderHook(() =>
-    usePluginComposerSendGuard({ workspaceId: 'one' }, 'claude')
+    usePluginComposerSendGuard({ workspaceId: 'one' }, 'claude', { current: true })
   )
   expect((await result.current('claude'))()).toBe(true)
   usePluginComposerSelectionStore.setState({
