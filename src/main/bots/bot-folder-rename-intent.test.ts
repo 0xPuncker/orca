@@ -13,6 +13,7 @@ import { join } from 'node:path'
 import { expect, it } from 'vitest'
 import {
   botFolderRenameIntentPath,
+  botFolderRenameOperationToken,
   classifyBotFolderRenameRecovery,
   readBotFolderRenameIntent,
   writeBotFolderRenameIntent,
@@ -27,6 +28,41 @@ const intent: BotFolderRenameIntent = {
   newFolder: 'boss',
   identity: { device: '42', inode: '123' }
 }
+
+it('round trips a root and profile bound recovery intent without secret fields', async () => {
+  if (process.platform === 'win32') {
+    return
+  }
+  const root = mkdtempSync(join(tmpdir(), 'orca-bound-intent-'))
+  try {
+    const bound = {
+      ...intent,
+      version: 2 as const,
+      profileId: 'profile-1',
+      rootIdentity: { device: '42', inode: '91' },
+      generation: 'a'.repeat(64)
+    }
+    await writeBotFolderRenameIntent(root, bound)
+    expect(await readBotFolderRenameIntent(root, intent.botId)).toEqual(bound)
+    expect(botFolderRenameOperationToken(bound)).toBe(
+      '4dc961ed29996e90afd6f180794617fed34f4385dc8eee68c2fffc7b362fa738'
+    )
+    expect(botFolderRenameOperationToken({ ...bound, profileId: 'other' })).not.toBe(
+      botFolderRenameOperationToken(bound)
+    )
+    expect(() => botFolderRenameOperationToken(intent)).toThrow('bot_folder_intent_unbound')
+    expect(
+      botFolderRenameOperationToken({ ...bound, rootIdentity: { device: '42', inode: '92' } })
+    ).not.toBe(botFolderRenameOperationToken(bound))
+    const path = botFolderRenameIntentPath(root, intent.botId)
+    writeFileSync(path, JSON.stringify({ ...bound, generation: 'not-a-generation' }))
+    await expect(readBotFolderRenameIntent(root, intent.botId)).rejects.toThrow()
+    writeFileSync(path, JSON.stringify({ ...bound, credential: 'synthetic-secret' }))
+    await expect(readBotFolderRenameIntent(root, intent.botId)).rejects.toThrow()
+  } finally {
+    rmSync(root, { recursive: true, force: true })
+  }
+})
 
 it('publishes a bounded intent once and rejects corrupt or mismatched records', async () => {
   const root = mkdtempSync(join(tmpdir(), 'orca-rename-intent-'))

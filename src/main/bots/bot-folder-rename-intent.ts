@@ -19,19 +19,39 @@ const Identity = lazyZodSchema(() =>
 )
 const RenameIntent = lazyZodSchema(() =>
   z
-    .object({
-      version: z.literal(1),
-      botId: z.string().min(1).max(256),
-      workspaceId: z.string().min(1).max(256),
-      oldFolder: Folder,
-      newFolder: Folder,
-      identity: Identity
-    })
-    .strict()
+    .discriminatedUnion('version', [
+      z
+        .object({
+          version: z.literal(1),
+          botId: z.string().min(1).max(256),
+          workspaceId: z.string().min(1).max(256),
+          oldFolder: Folder,
+          newFolder: Folder,
+          identity: Identity
+        })
+        .strict(),
+      z
+        .object({
+          version: z.literal(2),
+          botId: z.string().min(1).max(256),
+          workspaceId: z.string().min(1).max(256),
+          oldFolder: Folder,
+          newFolder: Folder,
+          identity: Identity,
+          profileId: z.string().min(1).max(256),
+          rootIdentity: Identity,
+          generation: z.string().regex(/^[a-f0-9]{64}$/)
+        })
+        .strict()
+    ])
     .refine((value) => value.oldFolder !== value.newFolder)
 )
 
 export type BotFolderRenameIntent = z.infer<typeof RenameIntent>
+export type BoundBotFolderRenameIntent = Extract<BotFolderRenameIntent, { version: 2 }>
+export function parseBotFolderRenameIntent(value: unknown): BotFolderRenameIntent {
+  return RenameIntent.parse(value)
+}
 export type FolderObservation =
   | { kind: 'missing' }
   | { kind: 'unknown' }
@@ -40,6 +60,14 @@ export type FolderObservation =
 export function botFolderRenameIntentPath(stateRoot: string, botId: string): string {
   const key = createHash('sha256').update(botId).digest('hex')
   return join(stateRoot, 'bot-folder-rename-intents', `${key}.json`)
+}
+
+export function botFolderRenameOperationToken(intent: BotFolderRenameIntent): string {
+  const parsed = RenameIntent.parse(intent)
+  if (parsed.version !== 2) {
+    throw new Error('bot_folder_intent_unbound')
+  }
+  return createHash('sha256').update(JSON.stringify(parsed)).digest('hex')
 }
 
 async function syncDirectory(path: string): Promise<void> {

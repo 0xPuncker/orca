@@ -167,6 +167,7 @@ int wmain(int argc, wchar_t **argv) {
 #include <fcntl.h>
 #include <libgen.h>
 #include <limits.h>
+#include <signal.h>
 #include <string.h>
 #include <strings.h>
 #include <sys/stat.h>
@@ -291,6 +292,20 @@ static int sync_guarded_parent(int fd) {
 #endif
 }
 
+#ifdef ORCA_JOURNAL_TEST_FAULTS
+static int pause_guarded(const char *point) {
+  const char *path = getenv("ORCA_TEST_GUARDED_PAUSE_FILE");
+  const char *requested = getenv("ORCA_TEST_GUARDED_PAUSE_POINT");
+  if (!path || strcmp(requested ? requested : "before", point) != 0) return 0;
+  int pause_fd = open(path, O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC | O_NOFOLLOW, 0600);
+  if (pause_fd < 0) return 1;
+  int failed = dprintf(pause_fd, "%ld\n", (long)getpid()) < 0 || fsync(pause_fd);
+  if (close(pause_fd)) failed = 1;
+  if (failed) return 1;
+  return raise(SIGSTOP) != 0;
+}
+#endif
+
 /* This process owns the lock until the syscall and directory sync complete. */
 static int guarded_rename(int argc, char **argv) {
   int invalidating = strcmp(argv[1], "--guarded-invalidate") == 0;
@@ -341,6 +356,9 @@ static int guarded_rename(int argc, char **argv) {
     int error = errno; close(fd); return fail_errno("lock", error == EAGAIN ? EBUSY : error, 6);
   }
   puts("locked"); fflush(stdout);
+#ifdef ORCA_JOURNAL_TEST_FAULTS
+  if (!invalidating && pause_guarded("before")) { close(fd); return fail("pause", "other", 8); }
+#endif
   char line[16];
   if (!fgets(line, sizeof line, stdin) || strcmp(line, "commit\n") != 0) {
     close(fd); return fail("commit", "missing", 8);
@@ -425,6 +443,11 @@ static int guarded_rename(int argc, char **argv) {
       (unsigned long long)source.st_dev != device || (unsigned long long)source.st_ino != inode) {
     close(source_parent); close(target_parent); close(fd); return fail("identity", "changed", 4);
   }
+#ifdef ORCA_JOURNAL_TEST_FAULTS
+  if (pause_guarded("after")) {
+    close(source_parent); close(target_parent); close(fd); return fail("pause", "other", 8);
+  }
+#endif
   close(source_parent); close(target_parent);
   if (puts("moved") == EOF || fflush(stdout) == EOF) { close(fd); return 8; }
   return close(fd) == 0 ? 0 : 5;
