@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import {
   arrangeBotSidebarEntries,
+  countActiveBotSidebarFilters,
   DEFAULT_BOT_SIDEBAR_VIEW,
   normalizeBotSidebarView,
   toggledSidebarId,
@@ -52,6 +53,25 @@ describe('Bots section owner placement', () => {
       favoriteGroupIds: ['g2', 'b1']
     }
     expect(ids(arrangeBotSidebarEntries(entries, view, awake)).slice(0, 2)).toEqual(['g2', 'b3'])
+  })
+
+  it('keeps pinned bots and groups under each visibility filter and their combination', () => {
+    const rows: Entry[] = [
+      { kind: 'bot', id: 'hidden', bot: { name: 'hidden', paused: true } },
+      group('room'),
+      { kind: 'bot', id: 'pinned', bot: { name: 'pinned', paused: true } }
+    ]
+    const asleep = (): BotSidebarEntryActivity => ({ signal: null, activityAt: 0, asleep: true })
+    for (const filters of [
+      { hideAllBots: true },
+      { hidePausedBots: true },
+      { hideSleepingBots: true },
+      { hideAllBots: true, hidePausedBots: true, hideSleepingBots: true }
+    ]) {
+      const view = { ...DEFAULT_BOT_SIDEBAR_VIEW, ...filters, pinnedIds: ['pinned'] }
+      expect(ids(arrangeBotSidebarEntries(rows, view, asleep))).toEqual(['pinned', 'room'])
+      expect(countActiveBotSidebarFilters(view)).toBe(Object.keys(filters).length)
+    }
   })
 
   it('ignores pins of rows that are gone', () => {
