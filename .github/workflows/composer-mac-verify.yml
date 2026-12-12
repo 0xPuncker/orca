@@ -1,0 +1,123 @@
+name: Composer macOS verification build
+on:
+  push:
+    branches: [build/composer-mac-317]
+permissions:
+  contents: read
+
+jobs:
+  build-mac:
+    runs-on: macos-15
+    timeout-minutes: 90
+    permissions:
+      contents: read
+    env:
+      ORCA_BACKGROUND_LAUNCH: '1'
+      ORCA_CUSTOM_BUILD: '1'
+      NODE_OPTIONS: --max-old-space-size=4096
+    outputs:
+      asset: ${{ steps.zip.outputs.asset }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v6
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+
+      - name: Setup pnpm
+        uses: pnpm/setup@703c52620218391530e48b9e8870d5c0082e1b9b # v2
+        with:
+          install: false
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v6
+        with:
+          node-version-file: package.json
+          package-manager-cache: false
+
+      - name: Identify the composer build
+        run: |
+          echo "UPSTREAM_VERSION=$(node -p "require('./package.json').version")" >> "$GITHUB_ENV"
+          echo "SHORT_SHA=${GITHUB_SHA:0:12}" >> "$GITHUB_ENV"
+
+      - name: Locate the pinned Node runtime cache
+        shell: bash
+        run: echo "ORCA_NODE_RUNTIME_CACHE_DIR=$HOME/Library/Caches/orca-node-runtime" >>"$GITHUB_ENV"
+
+      - name: Cache the pinned Node runtime
+        uses: actions/cache@v5
+        with:
+          path: ~/Library/Caches/orca-node-runtime
+          key: orca-node-runtime-mac-arm64-${{ hashFiles('src/shared/node-runtime/node-runtime-pin.ts') }}
+
+      - name: Resolve electron-builder download versions
+        id: eb-versions
+        shell: bash
+        run: node -p "const d = require('./package.json').devDependencies; 'versions=electron' + d.electron + '-builder' + d['electron-builder']" >> "$GITHUB_OUTPUT"
+
+      - name: Cache electron-builder downloads
+        uses: actions/cache@v5
+        with:
+          path: |
+            ~/Library/Caches/electron
+            ~/Library/Caches/electron-builder
+          key: electron-builder-mac-arm64-${{ steps.eb-versions.outputs.versions }}
+          restore-keys: |
+            electron-builder-mac-arm64-
+
+      - name: Prune stale Electron downloads
+        run: node config/scripts/electron-installation/prune-electron-download-cache.mjs
+
+      - name: Install dependencies
+        uses: nick-fields/retry@ad984534de44a9489a53aefd81eb77f87c70dc60 # v4
+        with:
+          timeout_minutes: 10
+          max_attempts: 3
+          retry_wait_seconds: 30
+          command: pnpm install --frozen-lockfile --cpu=current,arm64
+
+      - uses: ./.github/actions/install-mobile-dependencies
+
+      - name: Build app
+        run: pnpm run build:release
+
+      # Unsigned path: no Developer ID, no notarization; helpers get ad-hoc signatures in afterPack.
+      - name: Package the macOS arm64 app
+        env:
+          CSC_IDENTITY_AUTO_DISCOVERY: 'false'
+          ORCA_REUSE_PREPARED_NATIVE_RUNTIME: '1'
+        run: |
+          set -euo pipefail
+          node config/scripts/orcad-distribution/prebuilds/pinned-node-downloads.mjs darwin-arm64
+          node config/scripts/native-build/node-addons/ensure-native-runtime.mjs --runtime=electron
+          ORCA_LOCAL_BUILD_VERSION="$UPSTREAM_VERSION-develop.g$SHORT_SHA" \
+            pnpm exec electron-builder --config config/electron-builder.config.cjs --mac dir --arm64 --publish never
+
+      # Apple Silicon refuses to launch a bundle whose seal no longer matches; seal it ad hoc.
+      - name: Ad-hoc sign and zip
+        id: zip
+        shell: bash
+        run: |
+          set -euo pipefail
+          app="dist/mac-arm64/Orca Dev.app"
+          test -d "$app"
+          codesign --force --deep --sign - "$app"
+          codesign --verify --deep --strict "$app"
+          /usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' -c 'Print :CFBundleName' -c 'Print :CFBundleShortVersionString' "$app/Contents/Info.plist"
+          if /usr/libexec/PlistBuddy -c 'Print :CFBundleURLTypes' "$app/Contents/Info.plist" >/dev/null 2>&1; then
+            echo "::error::Custom build must not claim URL schemes."
+            exit 1
+          fi
+          asset="Orca-Dev-$UPSTREAM_VERSION-$SHORT_SHA-arm64.zip"
+          ditto -c -k --sequesterRsrc --keepParent "$app" "dist/$asset"
+          shasum -a 256 "dist/$asset"
+          echo "asset=$asset" >>"$GITHUB_OUTPUT"
+
+      - name: Upload app
+        uses: actions/upload-artifact@v7
+        with:
+          name: orca-dev-mac-arm64
+          path: dist/${{ steps.zip.outputs.asset }}
+          compression-level: 0
+          if-no-files-found: error
+          retention-days: 7
