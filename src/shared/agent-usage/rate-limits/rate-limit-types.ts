@@ -3,6 +3,7 @@ export type * from './claude-reset-grants'
 
 export type RateLimitWindow = {
   nativeQuotaExhausted?: boolean
+  oauthQuotaExhausted?: boolean
   /** Percentage of the window consumed (0–100). */
   usedPercent: number
   /** Window duration in minutes: 300 (5h) or 10080 (7d). */

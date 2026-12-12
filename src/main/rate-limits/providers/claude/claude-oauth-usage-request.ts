@@ -216,8 +216,14 @@ export async function fetchClaudeOAuthUsage(
   if (signal?.aborted) {
     return abortedClaudeRateLimitResult()
   }
-  const session = mapClaudeUsageWindow(data.five_hour, 300)
-  const weekly = mapClaudeUsageWindow(data.seven_day, 10080)
+  const oauthWindow = (raw: ClaudeUsageWindowInput | undefined, minutes: number) => {
+    const mapped = mapClaudeUsageWindow(raw, minutes)
+    return mapped && (raw?.utilization ?? raw?.used_percentage) === 100 && mapped.resetsAt !== null
+      ? { ...mapped, oauthQuotaExhausted: true }
+      : mapped
+  }
+  const session = oauthWindow(data.five_hour, 300)
+  const weekly = oauthWindow(data.seven_day, 10080)
   return {
     provider: 'claude',
     session,

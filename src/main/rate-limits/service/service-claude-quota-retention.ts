@@ -21,7 +21,9 @@ export function retainClaudeQuotaOnRateLimit(
   const exhausted = (window: RateLimitWindow | null): RateLimitWindow | null =>
     window?.resetsAt !== null &&
     window?.resetsAt !== undefined &&
-    (window.nativeQuotaExhausted || (oauth && window.usedPercent === 100))
+    (window.nativeQuotaExhausted ||
+      window.oauthQuotaExhausted ||
+      (oauth && window.usedPercent === 100))
       ? window
       : null
   return {

@@ -87,6 +87,12 @@ it('retains only the known exhausted window for the same account until reset', (
     }
     const once = service.merge(failure(), oauth)
     expect(once.weekly?.usedPercent).toBe(100)
+    const carried = {
+      ...noEvidence,
+      weekly: { ...noEvidence.weekly!, oauthQuotaExhausted: true },
+      usageMetadata: { readingAccount: account, source: 'live-session' as const }
+    }
+    expect(service.merge(failure(), carried).weekly?.usedPercent).toBe(100)
     const twice = service.merge(failure(), once)
     expect(twice.weekly?.usedPercent).toBe(100)
     expect(twice.usageMetadata?.readingAccount).toEqual(account)
