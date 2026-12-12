@@ -4,6 +4,7 @@ import { z } from 'zod'
 import { lazyZodSchema } from '../../shared/schema/lazy-zod-schema'
 import {
   BOT_AVATAR_FILE,
+  MAX_BOT_AVATAR_BYTES,
   isBotAvatarImage,
   isUploadAvatar,
   parseBotAvatar,
@@ -135,7 +136,12 @@ export async function readHomeUpload(
   ) {
     return null
   }
-  const bytes = await homes.filesystem.readBytes(join(folder, BOT_AVATAR_FILE)).catch(() => null)
+  const imagePath = join(folder, BOT_AVATAR_FILE)
+  const stat = await homes.filesystem.statFile(imagePath).catch(() => null)
+  if (!stat || stat.size > MAX_BOT_AVATAR_BYTES) {
+    return null
+  }
+  const bytes = await homes.filesystem.readBytes(imagePath).catch(() => null)
   if (!bytes || !isBotAvatarImage(bytes)) {
     return null
   }

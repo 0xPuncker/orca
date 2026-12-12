@@ -15,7 +15,7 @@ import {
 import { BOT_IMPORT_REPLY_FILE } from '../../shared/bots/bot-import'
 import { join } from 'node:path'
 import type { BotPictureRevision } from '../../shared/bot-avatar'
-import { BotAvatarRecovery } from './bot-avatar-recovery'
+import { BotAvatarRecovery, type BotAvatarRecoveryPaths } from './bot-avatar-recovery'
 import type { Bot, BotAgent } from '../../shared/bot-types'
 import { botFolderName } from '../../shared/bots/bot-folder-name'
 import { assertBotNameFree, freeBotName } from './bot-free-name'
@@ -28,7 +28,7 @@ import {
 } from '../../shared/rpc-contract/bots-params'
 import type { RuntimeStore } from '../runtime/construction/runtime-store-contract'
 import { botOfferCreation } from './bot-offer-creation'
-import { assertBotOwnsHome, type BotHomeFilesystem, botHomeFolder, writeBotHome } from './bot-home'
+import { assertBotOwnsHome, botHomeFolder, writeBotHome } from './bot-home'
 import { type BotSlackIcons, botSlackIconsOf } from './bot-slack-icon-store'
 import { type BotMemoryRecord, hostBotMemoryRecord } from './bot-memory-record'
 import { stampBotLinkOwners } from '../../shared/bot-link-owners'
@@ -47,7 +47,7 @@ import type { BotHomeOf } from '../../shared/bots/bot-home-of'
 /** Where a new bot came from, kept on its record. */
 export type BotOrigin = Partial<Pick<Bot, 'sharedFrom' | 'templateId'>>
 
-export type BotControllerDependencies = {
+export type BotControllerDependencies = BotAvatarRecoveryPaths & {
   getStore: () => RuntimeStore | null
   /** A bot record was saved or removed; `catalogChanged` when its home workspace was added, renamed
    *  or removed with it, which the project catalog also announces. */
@@ -60,10 +60,8 @@ export type BotControllerDependencies = {
   botAgentChanged?: (bot: Bot) => void
   /** Takes the bot out of every group room, as removing it from each would. */
   leaveBotGroups?: (botId: string) => Promise<void>
-  botsRoot: () => string
   /** App-owned folder for the bots' drawn Slack icons, outside their homes. */
   slackIconsRoot: () => string
-  filesystem: BotHomeFilesystem
   accountUserId?: () => string | null
   /** Drops what this host keeps for a bot outside its record (its Look around), once it is deleted;
    *  the delete answers after it, so teammates' devices are ended by then. */

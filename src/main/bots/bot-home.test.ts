@@ -10,6 +10,7 @@ import {
   botsRootFolder,
   isBotsProjectGroup,
   localBotHomeFilesystem as fs,
+  sharedAvatarBotsRoot,
   writeBotHome
 } from './bot-home'
 import { connectorStateFolder } from './profile-state-root'
@@ -108,6 +109,18 @@ describe('bot home', () => {
 })
 
 describe('bot folder names', () => {
+  it('finds shared avatar homes for Orca Dev without moving bot or connector state', () => {
+    const home = join('home', 'me')
+    const appData = join(home, 'Library', 'Application Support')
+    const userData = join(appData, 'Orca Dev')
+    const paths = { home, appData, userData }
+    expect(botsRootFolder(paths)).toBe(join(userData, 'bots'))
+    expect(connectorStateFolder('telegram', userData, { home, appData })).toBe(
+      join(userData, 'telegram')
+    )
+    expect(sharedAvatarBotsRoot(paths)).toBe(join(home, '.orca', 'bots'))
+    expect(sharedAvatarBotsRoot({ ...paths, userData: join(appData, 'isolated') })).toBeNull()
+  })
   it.each([
     ['Reviewer', 'reviewer'],
     ['PR Reviewer (Jane)', 'pr-reviewer-jane'],
@@ -135,7 +148,7 @@ describe('bot folder names', () => {
     expect(folder).toBe('a'.repeat(39))
   })
 
-  it.each(['Orca', 'orca-dev', 'Orca Dev'])('keeps the %s profile on ~/.orca/bots', (profile) => {
+  it.each(['Orca', 'orca-dev'])('keeps the %s profile on ~/.orca/bots', (profile) => {
     const appData = join('home', 'me', 'Library', 'Application Support')
     const home = join('home', 'me')
     expect(botsRootFolder({ userData: join(appData, profile), appData, home })).toBe(
@@ -168,7 +181,6 @@ describe('bot folder names', () => {
   it.each([
     ['Orca desktop', join('home', 'me', 'Library', 'Application Support', 'Orca')],
     ['orca-dev', join('home', 'me', 'Library', 'Application Support', 'orca-dev')],
-    ['Orca Dev custom build', join('home', 'me', 'Library', 'Application Support', 'Orca Dev')],
     ['default ~/.orca', join('home', 'me', '.orca')],
     ['orcad under XDG_DATA_HOME', join('home', 'me', '.local', 'share', 'Orca')],
     ['a shared-home server', join('home', 'me', '.orca-0a1b2c3d')]

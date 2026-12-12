@@ -313,6 +313,30 @@ describe('BotController', () => {
         })
         store.updateFolderWorkspace(bot.folderWorkspaceId, { folderPath: realFolder })
         expect(await isolatedBots.readAvatarImage(bot.id)).toEqual(Buffer.from(bytes))
+
+        const sharedBots = new BotController({
+          getStore: () => store,
+          notifyBotsWritten: vi.fn(),
+          createFolderWorkspace: vi.fn(),
+          deleteFolderWorkspace: vi.fn(async () => undefined),
+          deleteBotAutomations: vi.fn(async () => undefined),
+          botsRoot: () => emptyRoot,
+          sharedAvatarBotsRoot: () => botsRoot(),
+          slackIconsRoot: () => join(emptyRoot, 'slack-icons'),
+          filesystem: localBotHomeFilesystem
+        })
+        store.updateFolderWorkspace(bot.folderWorkspaceId, {
+          folderPath: join(emptyRoot, bot.folder)
+        })
+        store.saveBot({
+          ...bot,
+          avatar: null,
+          avatarRevision: undefined,
+          avatarRevisionEpoch: undefined
+        })
+        await sharedBots.reconcileHomePictures()
+        expect(sharedBots.list().find((entry) => entry.id === bot.id)?.avatar).toBe(saved.avatar)
+        expect(await sharedBots.readAvatarImage(bot.id)).toEqual(Buffer.from(bytes))
       } finally {
         rmSync(emptyRoot, { recursive: true, force: true })
       }
