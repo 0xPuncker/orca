@@ -246,6 +246,16 @@ export function usePluginComposerSendGuard(
             // Resolver failure leaves the pushed policy in effect.
           }
         }
+        if (readSnapshot) {
+          try {
+            const fresh = await readSnapshot()
+            usePluginComposerSelectionStore.setState((state) =>
+              fresh.version > state.snapshot.version ? { snapshot: fresh } : state
+            )
+          } catch {
+            // Resolver and snapshot failures retain the last known policy.
+          }
+        }
         if (
           !alive.current ||
           expected !== JSON.stringify(latest.current) ||
