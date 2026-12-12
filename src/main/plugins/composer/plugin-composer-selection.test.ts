@@ -304,3 +304,22 @@ describe('composer resolver approval boundary', () => {
     expect(participants(true, [])).toHaveLength(0)
   })
 })
+
+describe('pushed composer selection lifetime', () => {
+  it('preserves explicit workspace clears and removes all entries on worker shutdown', () => {
+    const state = new PluginComposerSelectionState()
+    state.setSelection('local.router', 'rev-1', null, { agent: 'claude', model: 'model-a' })
+    state.setSelection('local.router', 'rev-1', 'workspace-a', { agent: null, model: null })
+    expect(
+      resolvePushedComposerSelection(state.snapshot().selections, { workspaceId: 'workspace-a' })
+    ).toBeNull()
+    expect(
+      resolvePushedComposerSelection(state.snapshot().selections, { workspaceId: 'workspace-b' })
+        ?.agent
+    ).toBe('claude')
+    state.clearIfStopped('local.router', 'running')
+    expect(state.snapshot().selections['local.router']).toBeDefined()
+    state.clearIfStopped('local.router', 'restarting')
+    expect(state.snapshot().selections).toEqual({})
+  })
+})
