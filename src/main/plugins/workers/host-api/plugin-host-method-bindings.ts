@@ -139,6 +139,15 @@ const worktreeShowAnswer = z.object({ worktree: z.object({ id: z.string() }) })
 const OK = { ok: true } as const
 
 const HANDLERS: Record<PluginHostMethodName, BoundPluginHostMethod> = {
+  'composer.setSelection': bind(api['composer.setSelection'], async () => {
+    throw new PluginHostCallError('unavailable', 'composer selection service is unavailable')
+  }),
+  'composer.clearSelection': bind(api['composer.clearSelection'], async () => {
+    throw new PluginHostCallError('unavailable', 'composer selection service is unavailable')
+  }),
+  'composer.refresh': bind(api['composer.refresh'], async () => {
+    throw new PluginHostCallError('unavailable', 'composer selection service is unavailable')
+  }),
   'appearance.read': bind(api['appearance.read'], async (_params, { services }) => {
     if (!services.appearance) {
       throw new PluginHostCallError('unavailable', 'desktop appearance service is unavailable')

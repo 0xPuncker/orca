@@ -176,9 +176,7 @@ export function renderPluginHostApiReference(): string {
     '',
     '| Minor | Orca |',
     '| --- | --- |',
-    ...PLUGIN_HOST_API_MINOR_SINCE.map(
-      (release, minor) => `| ${version(minor)} | ${release ?? 'Unreleased (Orca Dev fork only)'} |`
-    )
+    ...PLUGIN_HOST_API_MINOR_SINCE.map((release, minor) => `| ${version(minor)} | ${release} |`)
   )
   return `${lines.join('\n')}\n`
 }
