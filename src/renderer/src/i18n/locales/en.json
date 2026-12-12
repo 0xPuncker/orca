@@ -31418,7 +31418,9 @@
       "notStarted": "Not started",
       "renameThreadNeedsHostUpdate": "Update Orca on {{host}} to rename threads.",
       "removeFavorite": "Remove from favorites",
-      "addFavorite": "Add to favorites"
+      "addFavorite": "Add to favorites",
+      "botToolsOn": "Turn bot tools on here",
+      "botToolsOff": "Turn bot tools off here"
     },
     "google": {
       "turnOn": {

@@ -16,6 +16,8 @@ import {
   sessionMcpLaunchTools
 } from '../mcp-servers/session-mcp-launch'
 import { sessionHostMcpDelivered } from '../mcp-servers/session-host-mcp-delivery'
+import { SessionMcpTools } from '../mcp-servers/session-mcp-tools'
+import { createBotGroupToolsGate } from './bot-group-session-tools'
 import { createBotTurnContext } from './bot-turn-context'
 import type { TurnEndedVerdict } from '../native-chat/agent-session-wire/structured-agent-session-turn-context'
 import type { BotChatJournal } from './bot-turn-rows'
@@ -71,6 +73,8 @@ export function botStructuredSessionWiring(deps: {
   turnReplied: (sessionId: string, turnId: string) => void
   /** The bots the host holds when this is installed; none when it has no store yet. */
   botsAtInstall?: readonly Bot[]
+  /** Whether this session is a member of a group that turned its bot tools off. */
+  groupToolsOff?: (sessionId: string) => boolean
   /** What the bot's other chats did lately, as a turn of this chat may hear of it. */
   recentChats?: (botId: string, sessionId: string) => Promise<BotRecentChatsSection | null>
   /** The every-fifth-turn note on questions an owner chat left unanswered; null on other turns. */
@@ -111,6 +115,7 @@ export function botStructuredSessionWiring(deps: {
   /** The tools each chat's running agent launched with; a chat with none here never refreshes.
    *  Zero-server launches are tracked separately so they cannot evict warm chats with MCP tools. */
   const launchedTools = createSessionLaunchedToolsStore()
+  const groupTools = createBotGroupToolsGate((id) => deps.groupToolsOff?.(id) === true)
   const launchedBotIds = new BoundedMap<string, string>({ maxEntries: 2_000 })
   const botKey = (id: string): string | undefined => {
     const bot = botById(launchedBotIds.get(id) ?? '')
@@ -230,12 +235,15 @@ export function botStructuredSessionWiring(deps: {
     // Every session: a bot's own tools in its home, and the host's MCP servers where they're on.
     resolveSessionToolServers: async (record, launchDirectory, relays, spawnToken) => {
       const bot = botOfRecord(record)
-      const { tools, launched } = await sessionMcpLaunchTools(bot, record, launchDirectory, {
-        relays,
-        ...(spawnToken ? { spawnToken } : {}),
-        isHostMcpEnabled: () => botOfRecord(record)?.hostMcpServers === true,
-        ...(bot ? { workspaceKey: getBotMcpWorkspaceKey(bot, deps.store()) } : {})
-      })
+      // A member of a group that turned its bot tools off launches with none.
+      const { tools, launched } = groupTools.launch(record.sessionId)
+        ? { tools: SessionMcpTools.none, launched: null }
+        : await sessionMcpLaunchTools(bot, record, launchDirectory, {
+            relays,
+            ...(spawnToken ? { spawnToken } : {}),
+            isHostMcpEnabled: () => botOfRecord(record)?.hostMcpServers === true,
+            ...(bot ? { workspaceKey: getBotMcpWorkspaceKey(bot, deps.store()) } : {})
+          })
       launchedTools.set(record.sessionId, launched)
       if (launched && bot) {
         launchedBotIds.set(record.sessionId, bot.id)
@@ -244,7 +252,7 @@ export function botStructuredSessionWiring(deps: {
       }
       return tools
     },
-    launchTools: {
+    launchTools: groupTools.wrap({
       changed: async (id) => {
         const l = launchedTools.get(id)
         return l ? sessionLaunchToolsChanged(l, sessionHostMcpDelivered(id), botKey(id)) : false
@@ -257,7 +265,7 @@ export function botStructuredSessionWiring(deps: {
         const l = launchedTools.getWithServers(id)
         return l ? sessionHostMcpChanges(l, sessionHostMcpDelivered(id), botKey(id)) : new Map()
       }
-    },
+    }),
     resolveSessionOwnSkills: async (record) => {
       const bot = botOfRecord(record)
       return bot

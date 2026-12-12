@@ -14,6 +14,14 @@ export function botGroupSessionMembershipCurrent(
   )
 }
 
+/** True for a group member session whose group turned its bot tools off. */
+export function botGroupSessionToolsOff(runtime: OrcaRuntimeService, sessionId: string): boolean {
+  return (
+    isBotGroupMemberSession(sessionId) &&
+    runtimeBotGroups(runtime).store.memberOf(sessionId)?.group.botToolsOff === true
+  )
+}
+
 /** Any caller, a person or an agent, may operate a group member session while it is still a member. */
 export function assertBotGroupSessionAccess(runtime: OrcaRuntimeService, sessionId: string): void {
   if (!botGroupSessionMembershipCurrent(runtime, sessionId)) {
