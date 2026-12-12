@@ -34496,6 +34496,13 @@
     "plugins": {
       "unavailableOnPage": "Not available on this page"
     },
+    "router": {
+      "loading": "Loading router status…",
+      "name": "0xRouter",
+      "openPanel": "Open full panel",
+      "title": "0xRouter status",
+      "unavailable": "Router status unavailable."
+    },
     "usage": {
       "cursorModelsPool": "Cursor Models"
     }

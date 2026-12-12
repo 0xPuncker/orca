@@ -30,6 +30,7 @@ import {
   type ActivePluginStatusBarItem
 } from '@/store/plugins/status-bar/plugin-status-bar-items'
 import type { PluginStatusBarItemAlignment } from '../../../../../shared/plugins/contributions/plugin-status-bar-item-contribution'
+import { RouterStatusPopover } from './RouterStatusPopover'
 import { attachSidewaysWheel } from '../../tab-bar/strip/tab-strip-scroll-metrics'
 
 const ITEM_CLASS =
@@ -82,6 +83,26 @@ function PluginStatusBarItem({
       {item.text !== undefined ? <span className="text-[11px]">{item.text}</span> : null}
     </>
   )
+  if (item.panelTabKey && !unavailable) {
+    const trigger = (
+      <button
+        type="button"
+        className={ITEM_CLASS}
+        data-tone={item.tone}
+        data-pressable="true"
+        aria-label={`${item.text ?? item.pluginName}, ${tooltip}`}
+      >
+        {content}
+      </button>
+    )
+    return (
+      <RouterStatusPopover
+        pluginKey={item.key.slice(0, item.key.lastIndexOf('/'))}
+        trigger={trigger}
+        onOpenPanel={() => runItemCommand(item)}
+      />
+    )
+  }
   return (
     <Tooltip>
       <TooltipTrigger asChild>
