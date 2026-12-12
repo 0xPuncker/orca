@@ -20,7 +20,9 @@ it('excludes another process until release and blocks a pending intent', async (
     }
     const lease = await acquireBotHomeAdmission(root, 'bot-1', signal)
     try {
-      await expect(acquireBotHomeAdmission(root, 'bot-1', signal)).rejects.toThrow()
+      await expect(acquireBotHomeAdmission(root, 'bot-1', signal)).rejects.toMatchObject({
+        failure: { delete_step: 'lock', delete_errno: 'EBUSY' }
+      })
       expect(lease.held()).toBe(true)
     } finally {
       await lease.close()
@@ -46,10 +48,12 @@ it('excludes another process until release and blocks a pending intent', async (
   }
 })
 
+// Bounds startup and cleanup of the real helper process.
 it('allows a new holder after a separate holder is killed', async () => {
   mkdirSync(join(process.cwd(), '.tmp'), { recursive: true })
   const root = mkdtempSync(join(process.cwd(), '.tmp', 'orca-admission-'))
   const signal = new AbortController().signal
+  let child: ReturnType<typeof spawnProcess> | undefined
   try {
     if (process.platform === 'win32') {
       await expect(acquireBotHomeAdmission(root, 'bot-1', signal)).rejects.toThrow(
@@ -61,23 +65,63 @@ it('allows a new holder after a separate holder is killed', async () => {
     await initial.close()
     const name = createHash('sha256').update('bot-1').digest('hex')
     const path = join(root, 'bot-home-admission', `${name}.lock`)
-    const child = spawnProcess({
+    child = spawnProcess({
       program: await journalLegacyFileLockPath(),
       args: [path],
       stdio: 'pipe'
     })
-    child.stderr.resume()
+    child.stderr?.resume()
+    const holder = child
     await new Promise<void>((resolve, reject) => {
-      child.once('error', reject)
-      child.stdout.once('data', () => resolve())
+      const timer = setTimeout(() => reject(new Error('helper readiness timeout')), 3000)
+      holder.once('error', (error) => {
+        clearTimeout(timer)
+        reject(error)
+      })
+      holder.once('close', () => {
+        clearTimeout(timer)
+        reject(new Error('helper exited before readiness'))
+      })
+      if (!holder.stdout) {
+        clearTimeout(timer)
+        reject(new Error('helper stdout unavailable'))
+        return
+      }
+      holder.stdout.once('data', (data) => {
+        clearTimeout(timer)
+        if (data.toString() === 'locked\n') {
+          resolve()
+        } else {
+          reject(new Error('unexpected helper response'))
+        }
+      })
     })
-    const exited = new Promise<void>((resolve) => child.once('close', () => resolve()))
-    await expect(acquireBotHomeAdmission(root, 'bot-1', signal)).rejects.toThrow()
+    const exited = new Promise<void>((resolve, reject) => {
+      const timer = setTimeout(() => reject(new Error('helper exit timeout')), 3000)
+      holder.once('close', () => {
+        clearTimeout(timer)
+        resolve()
+      })
+    })
+    await expect(acquireBotHomeAdmission(root, 'bot-1', signal)).rejects.toMatchObject({
+      failure: { delete_step: 'lock', delete_errno: 'EBUSY' }
+    })
     child.kill('SIGKILL')
     await exited
     const recovered = await acquireBotHomeAdmission(root, 'bot-1', signal)
     await recovered.close()
   } finally {
+    if (child && child.exitCode === null && child.signalCode === null) {
+      const closed = new Promise<void>((resolve, reject) => {
+        const timer = setTimeout(() => reject(new Error('helper cleanup timeout')), 3000)
+        child?.once('close', () => {
+          clearTimeout(timer)
+          resolve()
+        })
+      })
+      child.kill('SIGKILL')
+      await closed
+    }
     rmSync(root, { recursive: true, force: true })
   }
-})
+}, 10_000)
