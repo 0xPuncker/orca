@@ -104,7 +104,7 @@ export function useNativeChatStructuredComposerTransport(args: {
   worktreeId: string | undefined
   optionPickerRequest: NativeChatOptionPickerRequest | null
   setOptionPickerRequest: Dispatch<SetStateAction<NativeChatOptionPickerRequest | null>>
-  composerSendGuard: (agent: string) => Promise<() => boolean>
+  composerSendGuard: (agent: string, explicitlyTargeted?: boolean) => Promise<() => boolean>
   harnessSwitch?: NativeChatHarnessSwitchControl | null
   onError: NativeChatStructuredComposerTransport['onError']
   reveal: { revealLatest: () => void; captureRevealLatest: () => () => void }
@@ -184,7 +184,8 @@ export function useNativeChatStructuredComposerTransport(args: {
           onError(nativeChatSessionAttachmentNotReadyNotice(props.agent, true))
           return false
         }
-        const canIssue = () => composerSendGuard(request[0]?.targetSelection?.agent ?? props.agent)
+        const outgoingAgent = request[0]?.targetSelection?.agent
+        const canIssue = () => composerSendGuard(outgoingAgent ?? props.agent, !!outgoingAgent)
         return sendThroughLaunch(
           text,
           requiresSession,

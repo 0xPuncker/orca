@@ -213,12 +213,15 @@ export function usePluginComposerSendGuard(
   alive: { current: boolean }
 ) {
   const latest = useRef({ target, activeAgent })
-  const expected = JSON.stringify({ target, activeAgent })
+  const expectedTarget = JSON.stringify(target)
   useLayoutEffect(() => {
     latest.current = { target, activeAgent }
   }, [target, activeAgent])
   return useCallback(
-    async (agent: string): Promise<() => boolean> => {
+    async (agent: string, explicitlyTargeted = false): Promise<() => boolean> => {
+      const contextMatches = () =>
+        JSON.stringify(latest.current.target) === expectedTarget &&
+        (explicitlyTargeted || latest.current.activeAgent === activeAgent)
       for (let attempt = 0; attempt < 3; attempt++) {
         const readSnapshot = window.api?.plugins?.composerSelectionState
         if (readSnapshot) {
@@ -235,7 +238,7 @@ export function usePluginComposerSendGuard(
         if (!snapshot.hasResolverHook && Object.keys(snapshot.selections).length === 0) {
           return () => snapshot === usePluginComposerSelectionStore.getState().snapshot
         }
-        if (!alive.current || JSON.stringify(latest.current) !== expected) {
+        if (!alive.current || !contextMatches()) {
           return () => false
         }
         const current = latest.current.target
@@ -262,7 +265,7 @@ export function usePluginComposerSendGuard(
         }
         if (
           !alive.current ||
-          expected !== JSON.stringify(latest.current) ||
+          !contextMatches() ||
           snapshot !== usePluginComposerSelectionStore.getState().snapshot
         ) {
           continue
@@ -274,11 +277,11 @@ export function usePluginComposerSendGuard(
         return () =>
           allowed &&
           alive.current &&
-          expected === JSON.stringify(latest.current) &&
+          contextMatches() &&
           snapshot === usePluginComposerSelectionStore.getState().snapshot
       }
       return () => false
     },
-    [alive, expected]
+    [activeAgent, alive, expectedTarget]
   )
 }

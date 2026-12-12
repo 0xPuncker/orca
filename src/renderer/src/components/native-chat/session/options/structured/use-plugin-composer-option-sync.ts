@@ -84,7 +84,7 @@ export function usePluginAwareHarnessSwitch(
   }
 ): {
   harnessSwitch: ReturnType<typeof useNativeChatHarnessSwitch>
-  composerSendGuard: (agent: string) => Promise<() => boolean>
+  composerSendGuard: (agent: string, explicitlyTargeted?: boolean) => Promise<() => boolean>
 } {
   const target = usePluginComposerWorkspaceTarget(args.worktreeId ?? null)
   const selection = useWorkspacePluginComposerSelection(target)

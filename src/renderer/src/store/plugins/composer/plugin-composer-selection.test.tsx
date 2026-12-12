@@ -161,3 +161,24 @@ it('refuses a send when the host reports unstable policy', async () => {
   unmount()
   resetPluginComposerSelectionWatchForTests()
 })
+
+it('keeps an explicitly targeted send valid across an active-agent switch', async () => {
+  usePluginComposerSelectionStore.setState({
+    snapshot: {
+      version: 1,
+      hasResolverHook: false,
+      selections: { 'local.0xrouter': { one: { mode: 'enforce', allow: ['codex'] } } }
+    }
+  })
+  const alive = { current: true }
+  const { result, rerender, unmount } = renderHook(
+    ({ activeAgent }) => usePluginComposerSendGuard({ workspaceId: 'one' }, activeAgent, alive),
+    { initialProps: { activeAgent: 'claude' } }
+  )
+  const previous = result.current
+  rerender({ activeAgent: 'codex' })
+  expect((await previous('codex', true))()).toBe(true)
+  expect((await previous('claude', false))()).toBe(false)
+  unmount()
+  resetPluginComposerSelectionWatchForTests()
+})
