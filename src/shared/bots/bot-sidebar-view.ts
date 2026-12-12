@@ -31,6 +31,8 @@ export type BotSidebarView = {
   pinnedIds: string[]
   /** Favorite group chats: starred and listed first, above pinned rows, in favorite order. */
   favoriteGroupIds: string[]
+  /** Every bot row drops off; group chats stay. Cmd+J still finds bots. */
+  hideAllBots: boolean
 }
 
 // Bounds a relayed or hand-edited list; far above any real sidebar.
@@ -58,7 +60,8 @@ export const DEFAULT_BOT_SIDEBAR_VIEW: BotSidebarView = {
   hideSleepingWorkers: false,
   groupsFirst: false,
   pinnedIds: [],
-  favoriteGroupIds: []
+  favoriteGroupIds: [],
+  hideAllBots: false
 }
 
 /** Saved or relayed options, any missing or unknown field at its default. */
@@ -74,7 +77,8 @@ export function normalizeBotSidebarView(value: unknown): BotSidebarView {
     hideSleepingWorkers: saved.hideSleepingWorkers === true,
     groupsFirst: saved.groupsFirst === true,
     pinnedIds: normalizeSidebarIds(saved.pinnedIds),
-    favoriteGroupIds: normalizeSidebarIds(saved.favoriteGroupIds)
+    favoriteGroupIds: normalizeSidebarIds(saved.favoriteGroupIds),
+    hideAllBots: saved.hideAllBots === true
   }
 }
 
@@ -84,7 +88,8 @@ export function countActiveBotSidebarFilters(view: BotSidebarView): number {
     Number(view.hidePausedBots) +
     Number(view.hideSleepingBots) +
     Number(view.hideSharedBots) +
-    Number(view.hideSleepingWorkers)
+    Number(view.hideSleepingWorkers) +
+    Number(view.hideAllBots)
   )
 }
 
@@ -164,7 +169,8 @@ export function arrangeBotSidebarEntries<E extends ArrangedEntry>(
   const shown = entries.filter(
     (entry) =>
       entry.kind !== 'bot' ||
-      ((!view.hidePausedBots || !entry.bot.paused) &&
+      (!view.hideAllBots &&
+        (!view.hidePausedBots || !entry.bot.paused) &&
         (!view.hideSleepingBots || !activity(entry).asleep))
   )
   if (view.sortBy === 'manual') {
