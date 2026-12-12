@@ -4,7 +4,9 @@ import { z } from 'zod'
 import { lazyZodSchema } from '../../shared/schema/lazy-zod-schema'
 import {
   BOT_AVATAR_FILE,
+  MAX_BOT_AVATAR_BYTES,
   isBotAvatarImage,
+  isUploadAvatar,
   parseBotAvatar,
   uploadAvatar
 } from '../../shared/bot-avatar'
@@ -90,6 +92,61 @@ export async function readBotHomePicture(homes: RevisionHomes, bot: Bot): Promis
       generatedOverMascot: home.generatedOverMascot
     }
   }
+}
+
+/** Recovers a revisionless `upload:<hash>` from `bot.json` only when the store has no avatar or revision yet and `avatar.png` exists. */
+export async function readLegacyHomeUploadAvatar(
+  homes: RevisionHomes,
+  bot: Bot,
+  folderPath?: string
+): Promise<string | null> {
+  if (
+    bot.avatar !== null ||
+    bot.avatarRevision !== undefined ||
+    bot.avatarRevisionEpoch !== undefined
+  ) {
+    return null
+  }
+  const folder = folderPath ?? botHomeFolder(bot, homes.botsRoot())
+  return (await readHomeUpload(homes, bot.id, folder))?.avatar ?? null
+}
+
+export async function readHomeUpload(
+  homes: RevisionHomes,
+  botId: string,
+  folder: string,
+  expectedAvatar?: string
+): Promise<{ avatar: string; bytes: Buffer } | null> {
+  const text = await homes.filesystem.readText(join(folder, 'bot.json')).catch(() => null)
+  if (!text) {
+    return null
+  }
+  let record: unknown
+  try {
+    record = JSON.parse(text)
+  } catch {
+    return null
+  }
+  const parsed = homePicture.safeParse(record)
+  if (
+    !parsed.success ||
+    parsed.data.id !== botId ||
+    !isUploadAvatar(parsed.data.avatar) ||
+    (expectedAvatar !== undefined && parsed.data.avatar !== expectedAvatar)
+  ) {
+    return null
+  }
+  const imagePath = join(folder, BOT_AVATAR_FILE)
+  const stat = await homes.filesystem.statFile(imagePath).catch(() => null)
+  if (!stat || stat.size > MAX_BOT_AVATAR_BYTES) {
+    return null
+  }
+  const bytes = await homes.filesystem.readBytes(imagePath).catch(() => null)
+  if (!bytes || !isBotAvatarImage(bytes)) {
+    return null
+  }
+  const version = createHash('sha256').update(bytes).digest('hex').slice(0, 16)
+  return parsed.data.avatar === uploadAvatar(version) ? { avatar: parsed.data.avatar, bytes } : null
 }
 
 export function knownBotPicture(home: HomePicture): Bot {
