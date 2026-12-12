@@ -1,5 +1,5 @@
 import React from 'react'
-import { GitBranch, Moon, Pause, Users, UsersRound } from 'lucide-react'
+import { BotOff, GitBranch, Moon, Pause, Users, UsersRound } from 'lucide-react'
 import { DropdownMenuSeparator } from '@/components/ui/dropdown-menu'
 import { FilterToggleRow } from '@/components/sidebar/worktree-list/controls/FilterToggleRow'
 import { OptionChoiceSubmenu } from '@/components/sidebar/worktree-list/controls/OptionChoiceSubmenu'
@@ -136,6 +136,13 @@ export function BotSidebarOptionsMenu({
       />
       <DropdownMenuSeparator />
       <SectionHeading section="filters" />
+      <FilterToggleRow
+        icon={<BotOff className="size-3.5" />}
+        label={t('bots.options.hideAllBots', 'Hide all bots')}
+        ariaLabel={t('bots.options.hideAllBotsAria', 'Hide every bot and keep group chats')}
+        checked={view.hideAllBots}
+        onChange={(hideAllBots) => setView({ hideAllBots })}
+      />
       <FilterToggleRow
         icon={<Moon className="size-3.5" />}
         label={t('bots.options.hideSleepingBots', 'Hide sleeping bots')}

@@ -110,3 +110,6 @@ export const favoriteGroup = placement({
   favoriteGroupIds: ['local/writers'],
   pinnedIds: ['local/docs']
 })
+
+/** Hide all bots: only the group chats list. */
+export const allBotsHidden = placement({ hideAllBots: true })
