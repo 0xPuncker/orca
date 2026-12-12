@@ -11,6 +11,7 @@ import {
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { expect, it } from 'vitest'
+import { isProfileStateWriterRequest } from '../persistence/profile-state/writer/profile-state-writer-protocol'
 import {
   botFolderRenameIntentPath,
   botFolderRenameOperationToken,
@@ -28,6 +29,36 @@ const intent: BotFolderRenameIntent = {
   newFolder: 'boss',
   identity: { device: '42', inode: '123' }
 }
+
+it('validates a bound writer intent before dispatch', () => {
+  const bound = {
+    ...intent,
+    version: 2 as const,
+    profileId: 'profile-1',
+    rootIdentity: { device: '42', inode: '91' },
+    generation: 'a'.repeat(64)
+  }
+  const request = (value: unknown) => ({
+    id: 1,
+    command: 'prepare-bot-home-rename',
+    root: '/bots',
+    helper: '/helper',
+    credentialRoot: '/credentials',
+    intent: value
+  })
+  expect(isProfileStateWriterRequest(request(bound))).toBe(true)
+  for (const invalid of [
+    { ...bound, extra: 'secret' },
+    { ...bound, newFolder: '../escape' },
+    { ...bound, newFolder: bound.oldFolder },
+    { ...bound, profileId: '' },
+    { ...bound, generation: 'invalid' },
+    { ...bound, identity: { device: '42', inode: '0' } },
+    { ...bound, rootIdentity: { ...bound.rootIdentity, extra: 1 } }
+  ]) {
+    expect(isProfileStateWriterRequest(request(invalid))).toBe(false)
+  }
+})
 
 it('round trips a root and profile bound recovery intent without secret fields', async () => {
   if (process.platform === 'win32') {

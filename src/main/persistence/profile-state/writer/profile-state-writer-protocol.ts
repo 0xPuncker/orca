@@ -3,10 +3,7 @@ import type { ProfileStateAutomationRunsPatch } from '../automation-runs/profile
 import { isProfileStateAutomationRunsPatch } from '../automation-runs/profile-state-automation-runs-patch-codec'
 import { isRecord } from '../documents/profile-state-document-validation'
 import type { ProfileStateDomainPatch } from '../documents/profile-state-domain-patches'
-import {
-  parseBotFolderRenameIntent,
-  type BoundBotFolderRenameIntent
-} from '../../../bots/bot-folder-rename-intent'
+import type { BoundBotFolderRenameIntent } from '../../../bots/bot-folder-rename-intent'
 
 export type ProfileStateWriterInitialization = {
   databasePath: string
@@ -106,26 +103,69 @@ function isReplacement(value: unknown): value is ProfileStateDomainReplacement {
   )
 }
 
+function isBoundBotHomeIntent(value: unknown): value is BoundBotFolderRenameIntent {
+  if (!isRecord(value)) {
+    return false
+  }
+  const keys = [
+    'version',
+    'botId',
+    'workspaceId',
+    'oldFolder',
+    'newFolder',
+    'identity',
+    'profileId',
+    'rootIdentity',
+    'generation'
+  ]
+  if (Object.keys(value).length !== keys.length || keys.some((key) => !Object.hasOwn(value, key))) {
+    return false
+  }
+  const text = (entry: unknown) =>
+    typeof entry === 'string' && entry.length > 0 && entry.length <= 256
+  const folder = (entry: unknown) =>
+    typeof entry === 'string' &&
+    entry.length <= 128 &&
+    /^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(entry) &&
+    !/^(?:con|prn|aux|nul|com[1-9]|lpt[1-9])$/.test(entry) &&
+    !entry.startsWith('group-')
+  const identity = (entry: unknown) =>
+    isRecord(entry) &&
+    Object.keys(entry).length === 2 &&
+    typeof entry.device === 'string' &&
+    /^\d+$/.test(entry.device) &&
+    typeof entry.inode === 'string' &&
+    /^[1-9]\d*$/.test(entry.inode)
+  return (
+    value.version === 2 &&
+    text(value.botId) &&
+    text(value.workspaceId) &&
+    text(value.profileId) &&
+    folder(value.oldFolder) &&
+    folder(value.newFolder) &&
+    value.oldFolder !== value.newFolder &&
+    identity(value.identity) &&
+    identity(value.rootIdentity) &&
+    typeof value.generation === 'string' &&
+    /^[a-f0-9]{64}$/.test(value.generation)
+  )
+}
+
 export function isProfileStateWriterRequest(value: unknown): value is ProfileStateWriterRequest {
   if (!isRecord(value) || !isProfileStateRevision(value.id) || value.id === 0) {
     return false
   }
   switch (value.command) {
-    case 'prepare-bot-home-rename': {
-      try {
-        return (
-          typeof value.root === 'string' &&
-          value.root.length > 0 &&
-          typeof value.helper === 'string' &&
-          value.helper.length > 0 &&
-          typeof value.credentialRoot === 'string' &&
-          value.credentialRoot.length > 0 &&
-          parseBotFolderRenameIntent(value.intent).version === 2
-        )
-      } catch {
-        return false
-      }
-    }
+    case 'prepare-bot-home-rename':
+      return (
+        typeof value.root === 'string' &&
+        value.root.length > 0 &&
+        typeof value.helper === 'string' &&
+        value.helper.length > 0 &&
+        typeof value.credentialRoot === 'string' &&
+        value.credentialRoot.length > 0 &&
+        isBoundBotHomeIntent(value.intent)
+      )
     case 'recover-bot-homes':
       return (
         typeof value.root === 'string' &&
