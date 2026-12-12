@@ -2,6 +2,7 @@ import { BrowserWindow, ipcMain } from 'electron'
 import {
   EMPTY_PLUGIN_COMPOSER_SELECTION_SNAPSHOT,
   PLUGIN_COMPOSER_SELECTION_CHANGED_CHANNEL,
+  PLUGIN_COMPOSER_SELECTION_UNSTABLE,
   isNonEmptyComposerSelection,
   pluginComposerSelectionResolveRequestSchema,
   resolvePushedComposerSelection,
@@ -108,7 +109,7 @@ export async function resolvePluginComposerSelectionForRequest(
       return pushed
     }
   }
-  return null
+  throw new Error(PLUGIN_COMPOSER_SELECTION_UNSTABLE)
 }
 
 /** Desktop windows read plugin composer selections and hear live push/prune/refresh snapshots. */

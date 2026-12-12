@@ -213,3 +213,5 @@ export function pluginComposerSelectionSignature(
     reason: selection.reason ?? null
   })
 }
+
+export const PLUGIN_COMPOSER_SELECTION_UNSTABLE = 'COMPOSER_SELECTION_UNSTABLE'
