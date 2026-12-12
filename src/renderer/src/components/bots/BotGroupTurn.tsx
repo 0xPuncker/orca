@@ -53,6 +53,7 @@ export const BotGroupTurn = memo(function BotGroupTurn({
   groupId,
   threadId,
   turn,
+  fallbackAvatar,
   line,
   detached,
   session,
@@ -70,6 +71,12 @@ export const BotGroupTurn = memo(function BotGroupTurn({
   groupId?: string
   threadId?: string
   turn: Turn
+  /** Used only when the saved turn recorded no avatar (e.g. stripped or pre-upload). */
+  fallbackAvatar?: {
+    avatar: string | null
+    avatarColor?: Turn['avatarColor']
+    avatarOutfit?: Turn['avatarOutfit']
+  }
   line?: BotGroupMessage
   detached?: true
   files: ReturnType<typeof useBotGroupFileContexts> extends Map<string, infer Context>
@@ -86,16 +93,21 @@ export const BotGroupTurn = memo(function BotGroupTurn({
 }): React.JSX.Element | null {
   const t = useTranslate()
   useUiLanguageRevision()
+  const avatar = turn.avatar ?? fallbackAvatar?.avatar ?? null
+  const avatarColor =
+    turn.avatar !== null ? turn.avatarColor : (turn.avatarColor ?? fallbackAvatar?.avatarColor)
+  const avatarOutfit =
+    turn.avatar !== null ? turn.avatarOutfit : (turn.avatarOutfit ?? fallbackAvatar?.avatarOutfit)
   const bot = useMemo(
     () => ({
       hostId,
       id: turn.botId,
       name: turn.botName,
-      avatar: turn.avatar,
-      avatarColor: turn.avatarColor,
-      avatarOutfit: turn.avatarOutfit
+      avatar,
+      avatarColor,
+      avatarOutfit
     }),
-    [hostId, turn.botId, turn.botName, turn.avatar, turn.avatarColor, turn.avatarOutfit]
+    [hostId, turn.botId, turn.botName, avatar, avatarColor, avatarOutfit]
   )
   const { src, outfit } = useBotAvatarLook(bot)
   const submissions = session?.submissions ?? noItems
@@ -368,3 +380,4 @@ export const BotGroupTurn = memo(function BotGroupTurn({
     </BotGroupTranscriptOwner>
   )
 })
+export { useGroupHostBotAvatars } from './use-group-host-bot-avatars'
