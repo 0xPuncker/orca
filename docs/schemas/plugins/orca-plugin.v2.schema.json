@@ -218,9 +218,9 @@
         },
         "hooks": {
           "default": [],
-          "description": "Hooks the worker runs before or after Orca acts; Orca waits only on plugins that list one. At most 8.",
+          "description": "Hooks the worker runs before or after Orca acts; Orca waits only on plugins that list one. At most 9.",
           "x-orca-since": "1.4.248",
-          "maxItems": 8,
+          "maxItems": 9,
           "type": "array",
           "items": {
             "$ref": "#/$defs/HookContribution"
@@ -818,7 +818,8 @@
             "agent.prompt.before",
             "agent.tool.before",
             "agent.tool.after",
-            "editor.save.before"
+            "editor.save.before",
+            "composer.selection.resolve"
           ],
           "description": "Hook the worker handles with `orca.hooks.on`.",
           "x-orca-since": "1.4.248",
@@ -830,7 +831,8 @@
             "agent.prompt.before": "1.4.248",
             "agent.tool.before": "1.4.248",
             "agent.tool.after": "1.4.248",
-            "editor.save.before": "1.4.248"
+            "editor.save.before": "1.4.248",
+            "composer.selection.resolve": "1.4.260"
           }
         },
         "onError": {
@@ -1712,7 +1714,8 @@
             "workspace:create",
             "automation:read",
             "automation:write",
-            "history:read"
+            "history:read",
+            "composer:write"
           ],
           "description": "Capability granted on user consent.",
           "x-orca-since": "1.4.160",
@@ -1731,7 +1734,8 @@
             "workspace:create": "1.4.259",
             "automation:read": "1.4.259",
             "automation:write": "1.4.259",
-            "history:read": "1.4.259"
+            "history:read": "1.4.259",
+            "composer:write": "1.4.260"
           }
         }
       },
