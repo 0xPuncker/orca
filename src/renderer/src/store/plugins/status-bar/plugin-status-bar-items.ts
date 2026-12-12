@@ -1,6 +1,9 @@
 import { useEffect, useMemo } from 'react'
 import { create } from 'zustand'
-import type { PluginHostListEntry } from '../../../../../shared/plugins/plugin-list-entry'
+import type {
+  PluginHostListEntry,
+  PluginHostPanel
+} from '../../../../../shared/plugins/plugin-list-entry'
 import type { PluginStatusBarItemAlignment } from '../../../../../shared/plugins/contributions/plugin-status-bar-item-contribution'
 import type { PluginStatusBarOverrides } from '../../../../../shared/plugins/contributions/plugin-status-bar-state'
 import type { PluginDeclarativeTone } from '../../../../../shared/plugins/declarative/plugin-declarative-catalog'
@@ -24,6 +27,7 @@ export type ActivePluginStatusBarItem = {
   tone: PluginDeclarativeTone
   tooltip: string
   command: ActivePluginCommand | null
+  panelTabKey?: PluginHostPanel['tabKey']
 }
 
 /** Mirrors main's snapshot of `statusBar.update` changes. */
@@ -53,8 +57,34 @@ export function collectPluginStatusBarItems(
   t?: Translate
 ): ActivePluginStatusBarItem[] {
   let names: ReadonlyMap<string, string> | undefined
-  return plugins.filter(isLivePlugin).flatMap((plugin) =>
+  const livePlugins = plugins.filter(isLivePlugin)
+  const router = ['0xpuncker.0xrouter', 'local.0xrouter']
+    .map((key) =>
+      livePlugins.find(
+        (plugin) =>
+          plugin.pluginKey === key &&
+          plugin.panels.some((panel) => panel.id === '0xrouter') &&
+          plugin.statusBarItems?.some((item) => item.id === 'status')
+      )
+    )
+    .find((plugin) => plugin !== undefined)
+  return livePlugins.flatMap((plugin) =>
     (plugin.statusBarItems ?? []).flatMap((declared) => {
+      const isRouterStatus =
+        ['0xpuncker.0xrouter', 'local.0xrouter'].includes(plugin.pluginKey) &&
+        declared.id === 'status'
+      if (
+        isRouterStatus &&
+        router &&
+        plugin.pluginKey !== router.pluginKey &&
+        plugin.panels.some((panel) => panel.id === '0xrouter')
+      ) {
+        return []
+      }
+      const panelTabKey =
+        isRouterStatus && plugin === router
+          ? plugin.panels.find((panel) => panel.id === '0xrouter')?.tabKey
+          : undefined
       const item = { ...declared, ...overrides[plugin.pluginKey]?.[declared.id] }
       if (item.visible === false || (!item.text && !item.icon)) {
         return []
@@ -71,7 +101,8 @@ export function collectPluginStatusBarItems(
           alignment: declared.alignment ?? 'right',
           tone: item.tone ?? 'neutral',
           tooltip: item.tooltip || pluginName,
-          command: command ? fromPlugin(plugin, command, pluginNames) : null
+          command: command ? fromPlugin(plugin, command, pluginNames) : null,
+          ...(panelTabKey ? { panelTabKey } : {})
         }
       ]
     })
