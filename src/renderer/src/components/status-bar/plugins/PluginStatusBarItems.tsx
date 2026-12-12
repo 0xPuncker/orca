@@ -8,6 +8,9 @@ import {
   isRightSidebarAction,
   isRightSidebarActionUnavailable
 } from '@/lib/plugins/commands/plugin-command-right-sidebar-alias'
+import { useBotGroupForWorkspace } from '@/components/bots/bot-workspace'
+import { physicalWorkspaceOf } from '../../../../../shared/workspace/identity/person-workspace-key'
+import { parseWorkspaceKey } from '../../../../../shared/workspace/identity/workspace-scope'
 import { canRevealRightSidebar } from '@/components/right-sidebar/visibility/right-sidebar-visibility'
 import { selectWorktreeCreationSurfaceShown } from '@/lib/workspace/creation/worktree-creation-surface'
 import { toast } from 'sonner'
@@ -126,6 +129,11 @@ function RightSidebarAliasStatusBarItem({
   item: ActivePluginStatusBarItem
   action?: string
 }): React.JSX.Element {
+  const activeWorktreeId = useAppStore((state) => state.activeWorktreeId)
+  const physical = activeWorktreeId ? physicalWorkspaceOf(activeWorktreeId) : null
+  const group = useBotGroupForWorkspace(
+    !action && physical && parseWorkspaceKey(physical)?.type === 'folder' ? physical : null
+  )
   const unavailableOnPage = useAppStore((state) => {
     const layout = {
       activeView: state.activeView,
@@ -133,7 +141,7 @@ function RightSidebarAliasStatusBarItem({
     }
     return action ? isRightSidebarActionUnavailable(action, layout) : !canRevealRightSidebar(layout)
   })
-  return <PluginStatusBarItem item={item} unavailableOnPage={unavailableOnPage} />
+  return <PluginStatusBarItem item={item} unavailableOnPage={unavailableOnPage || !!group} />
 }
 
 /** Items enabled plugins declare in `contributes.statusBarItems`. */

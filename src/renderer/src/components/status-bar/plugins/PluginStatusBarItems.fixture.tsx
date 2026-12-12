@@ -1,5 +1,6 @@
 import { useEffect } from 'react'
 import { defineFixture } from '../../../component-fixtures/component-fixture'
+import { publishBotGroups } from '@/lib/bot-group-catalog-snapshot'
 import { useAppStore } from '@/store/index'
 import { usePluginPanelsStore } from '@/store/plugins/catalog/plugin-contribution-catalog'
 import { PluginStatusBarItems } from './PluginStatusBarItems'
@@ -12,6 +13,9 @@ function PluginStatusFixture(): React.JSX.Element {
     const update = (event: Event): void => {
       if (event instanceof CustomEvent) {
         usePluginPanelsStore.getState().setPlugins(event.detail.plugins)
+        if (event.detail.groups) {
+          publishBotGroups(event.detail.groups)
+        }
         usePluginStatusBarStore.setState({ overrides: event.detail.overrides ?? {} })
         if (event.detail.workspace) {
           useAppStore.setState({ activeWorktreeId: event.detail.workspace })
