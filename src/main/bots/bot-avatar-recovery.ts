@@ -1,11 +1,14 @@
-import { join } from 'node:path'
-import { BOT_AVATAR_FILE, isUploadAvatar } from '../../shared/bot-avatar'
+import { isUploadAvatar } from '../../shared/bot-avatar'
 import type { Bot } from '../../shared/bot-types'
 import { normalizeRuntimePathForComparison } from '../../shared/file-access/cross-platform-path'
 import { requireBotStore, requireStoredBot } from './bot-controller-store'
 import type { BotControllerDependencies } from './bot-controller'
 import { botHomeFolder } from './bot-home'
-import { readBotHomePicture, readLegacyHomeUploadAvatar } from './bot-avatar-revision'
+import {
+  readBotHomePicture,
+  readHomeUpload,
+  readLegacyHomeUploadAvatar
+} from './bot-avatar-revision'
 
 export class BotAvatarRecovery {
   constructor(
@@ -29,27 +32,33 @@ export class BotAvatarRecovery {
         normalizeRuntimePathForComparison(homePath)
         ? workspace.folderPath
         : null
-    let hasUpload = isUploadAvatar(bot.avatar)
-    if (!hasUpload) {
+    let expected = isUploadAvatar(bot.avatar) ? bot.avatar : null
+    if (!expected) {
       const home = await readBotHomePicture(this.deps, bot).catch(() => null)
-      hasUpload = Boolean(home?.known && isUploadAvatar(home.bot.avatar))
+      expected = home?.known && isUploadAvatar(home.bot.avatar) ? home.bot.avatar : null
     }
-    if (!hasUpload) {
-      const legacy =
-        (await readLegacyHomeUploadAvatar(this.deps, bot, homePath)) ??
-        (workspacePath ? await readLegacyHomeUploadAvatar(this.deps, bot, workspacePath) : null)
-      hasUpload = Boolean(legacy)
+    if (expected) {
+      const primary = await readHomeUpload(this.deps, bot.id, homePath, expected)
+      if (primary) {
+        return primary.bytes
+      }
+      return workspacePath
+        ? ((await readHomeUpload(this.deps, bot.id, workspacePath, expected))?.bytes ?? null)
+        : null
     }
-    if (!hasUpload) {
-      return null
+    for (const folder of [homePath, workspacePath]) {
+      if (!folder) {
+        continue
+      }
+      const legacy = await readLegacyHomeUploadAvatar(this.deps, bot, folder)
+      if (legacy) {
+        const found = await readHomeUpload(this.deps, bot.id, folder, legacy)
+        if (found) {
+          return found.bytes
+        }
+      }
     }
-    const primary = await this.deps.filesystem.readBytes(join(homePath, BOT_AVATAR_FILE))
-    if (primary) {
-      return primary
-    }
-    return workspacePath
-      ? this.deps.filesystem.readBytes(join(workspacePath, BOT_AVATAR_FILE))
-      : null
+    return null
   }
 
   /** Adopts newer picture state written into a shared bot home's bot.json by another profile. */
@@ -62,26 +71,30 @@ export class BotAvatarRecovery {
     const workspaces = store?.getFolderWorkspaces?.() ?? []
     const updates = await Promise.all(
       listed.map(async (bot) => {
-        const home = await readBotHomePicture(this.deps, bot).catch(() => null)
-        if (home?.known && home.bot !== bot) {
-          return { listed: bot, next: home.bot }
+        try {
+          const home = await readBotHomePicture(this.deps, bot).catch(() => null)
+          if (home?.known && home.bot !== bot) {
+            return { listed: bot, next: home.bot }
+          }
+          const homePath = botHomeFolder(bot, this.deps.botsRoot())
+          const workspace = workspaces.find((entry) => entry.id === bot.folderWorkspaceId)
+          const workspacePath =
+            workspace &&
+            !workspace.connectionId &&
+            normalizeRuntimePathForComparison(workspace.folderPath) !==
+              normalizeRuntimePathForComparison(homePath)
+              ? workspace.folderPath
+              : undefined
+          const legacy =
+            (await readLegacyHomeUploadAvatar(this.deps, bot, homePath)) ??
+            (workspacePath ? await readLegacyHomeUploadAvatar(this.deps, bot, workspacePath) : null)
+          if (legacy) {
+            return { listed: bot, next: { ...bot, avatar: legacy } }
+          }
+          return null
+        } catch {
+          return null
         }
-        const homePath = botHomeFolder(bot, this.deps.botsRoot())
-        const workspace = workspaces.find((entry) => entry.id === bot.folderWorkspaceId)
-        const workspacePath =
-          workspace &&
-          !workspace.connectionId &&
-          normalizeRuntimePathForComparison(workspace.folderPath) !==
-            normalizeRuntimePathForComparison(homePath)
-            ? workspace.folderPath
-            : undefined
-        const legacy =
-          (await readLegacyHomeUploadAvatar(this.deps, bot, homePath)) ??
-          (workspacePath ? await readLegacyHomeUploadAvatar(this.deps, bot, workspacePath) : null)
-        if (legacy) {
-          return { listed: bot, next: { ...bot, avatar: legacy } }
-        }
-        return null
       })
     )
     const changed = updates.filter((entry): entry is { listed: Bot; next: Bot } => entry !== null)

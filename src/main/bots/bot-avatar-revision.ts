@@ -107,6 +107,15 @@ export async function readLegacyHomeUploadAvatar(
     return null
   }
   const folder = folderPath ?? botHomeFolder(bot, homes.botsRoot())
+  return (await readHomeUpload(homes, bot.id, folder))?.avatar ?? null
+}
+
+export async function readHomeUpload(
+  homes: RevisionHomes,
+  botId: string,
+  folder: string,
+  expectedAvatar?: string
+): Promise<{ avatar: string; bytes: Buffer } | null> {
   const text = await homes.filesystem.readText(join(folder, 'bot.json')).catch(() => null)
   if (!text) {
     return null
@@ -118,11 +127,20 @@ export async function readLegacyHomeUploadAvatar(
     return null
   }
   const parsed = homePicture.safeParse(record)
-  if (!parsed.success || parsed.data.id !== bot.id || !isUploadAvatar(parsed.data.avatar)) {
+  if (
+    !parsed.success ||
+    parsed.data.id !== botId ||
+    !isUploadAvatar(parsed.data.avatar) ||
+    (expectedAvatar !== undefined && parsed.data.avatar !== expectedAvatar)
+  ) {
     return null
   }
-  const image = await homes.filesystem.statFile(join(folder, BOT_AVATAR_FILE))
-  return image && image.size > 0 ? parsed.data.avatar : null
+  const bytes = await homes.filesystem.readBytes(join(folder, BOT_AVATAR_FILE)).catch(() => null)
+  if (!bytes || !isBotAvatarImage(bytes)) {
+    return null
+  }
+  const version = createHash('sha256').update(bytes).digest('hex').slice(0, 16)
+  return parsed.data.avatar === uploadAvatar(version) ? { avatar: parsed.data.avatar, bytes } : null
 }
 
 export function knownBotPicture(home: HomePicture): Bot {
