@@ -293,3 +293,108 @@ it('fences competing and stale guarded moves and never replaces a destination', 
     rmSync(root, { recursive: true, force: true })
   }
 }, 10_000)
+
+// Runs an instrumented native helper with bounded startup and cleanup.
+it('syncs an already-invalid marker before acknowledging an interrupted publication', async () => {
+  if (process.platform === 'win32') {
+    return
+  }
+  const { execFileSync, spawn } = await import('node:child_process')
+  const { readFileSync } = await import('node:fs')
+  mkdirSync(join(process.cwd(), '.tmp'), { recursive: true })
+  const root = mkdtempSync(join(process.cwd(), '.tmp', 'orca-invalidation-'))
+  const children: ReturnType<typeof spawn>[] = []
+  try {
+    const binary = join(root, 'helper')
+    execFileSync('cc', [
+      '-DORCA_JOURNAL_TEST_FAULTS',
+      'native/journal-file-lock/main.c',
+      '-o',
+      binary
+    ])
+    const lock = join(root, 'lock')
+    const marker = join(root, 'marker')
+    const source = join(root, 'old')
+    const target = join(root, 'new')
+    const token = createHash('sha256').update('operation').digest('hex')
+    writeFileSync(lock, '', { mode: 0o600 })
+    mkdirSync(source)
+    const identity = statSync(source, { bigint: true })
+    writeFileSync(
+      marker,
+      `${token}\n${source}\n${target}\n${identity.dev}\n${identity.ino}\nforward\n`,
+      { mode: 0o600 }
+    )
+    const run = (operation: string, failAt?: string) =>
+      new Promise<{ code: number | null; output: string }>((resolve, reject) => {
+        const child = spawn(
+          binary,
+          [
+            operation,
+            lock,
+            marker,
+            token,
+            source,
+            target,
+            String(identity.dev),
+            String(identity.ino),
+            'forward'
+          ],
+          {
+            stdio: 'pipe',
+            env: { ...process.env, ...(failAt ? { ORCA_TEST_FAIL_SYNC_AT: failAt } : {}) }
+          }
+        )
+        children.push(child)
+        child.stderr.resume()
+        let output = ''
+        let sent = false
+        const timer = setTimeout(() => {
+          child.kill('SIGKILL')
+          reject(new Error('helper timeout'))
+        }, 3000)
+        child.stdout.on('data', (data) => {
+          output += data.toString()
+          if (!sent && output.includes('locked\n')) {
+            sent = true
+            child.stdin.end('commit\n')
+          }
+        })
+        child.once('error', (error) => {
+          clearTimeout(timer)
+          reject(error)
+        })
+        child.once('close', (code) => {
+          clearTimeout(timer)
+          resolve({ code, output })
+        })
+      })
+    const interrupted = await run('--guarded-invalidate', '2')
+    expect(interrupted.code).toBe(8)
+    expect(readFileSync(marker, 'utf8')).toBe('invalid\n')
+    const failedRetry = await run('--guarded-invalidate', '1')
+    expect(failedRetry.code).toBe(8)
+    expect(failedRetry.output).not.toContain('invalidated')
+    const retry = await run('--guarded-invalidate')
+    expect(retry).toEqual({ code: 0, output: 'locked\ninvalidated\n' })
+    const stale = await run('--guarded-rename')
+    expect(stale.code).toBe(4)
+    expect(existsSync(source)).toBe(true)
+    expect(existsSync(target)).toBe(false)
+  } finally {
+    for (const child of children) {
+      if (child.exitCode === null && child.signalCode === null) {
+        const closed = new Promise<void>((resolve, reject) => {
+          const timer = setTimeout(() => reject(new Error('helper cleanup timeout')), 3000)
+          child.once('close', () => {
+            clearTimeout(timer)
+            resolve()
+          })
+        })
+        child.kill('SIGKILL')
+        await closed
+      }
+    }
+    rmSync(root, { recursive: true, force: true })
+  }
+}, 10_000)

@@ -226,6 +226,11 @@ static int remove_companion(const char *main, const char *suffix) {
 }
 
 static int sync_directory(const char *main) {
+#ifdef ORCA_JOURNAL_TEST_FAULTS
+  static unsigned long sync_calls = 0;
+  const char *failure = getenv("ORCA_TEST_FAIL_SYNC_AT");
+  if (failure && strtoul(failure, NULL, 10) == ++sync_calls) return fail("sync", "EIO", 8);
+#endif
   char copy[PATH_MAX];
   if (snprintf(copy, sizeof copy, "%s", main) >= (int)sizeof copy) return fail("sync", "other", 8);
   int dir = open(dirname(copy), O_RDONLY | O_CLOEXEC);
@@ -312,6 +317,7 @@ static int guarded_rename(int argc, char **argv) {
   if (lstat(argv[2], &named) || named.st_dev != info.st_dev || named.st_ino != info.st_ino ||
       named.st_nlink != 1) { close(fd); return fail("identity", "changed", 4); }
   if (invalidating && marker_info.st_size == 8 && length == 8 && memcmp(token, "invalid\n", 8) == 0) {
+    if (sync_directory(argv[3])) { close(fd); return 8; }
     if (puts("invalidated") == EOF || fflush(stdout) == EOF) { close(fd); return 8; }
     return close(fd) == 0 ? 0 : 5;
   }
