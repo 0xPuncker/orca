@@ -12,6 +12,10 @@ import {
   type PluginStatusBarOverrides
 } from '../../../shared/plugins/contributions/plugin-status-bar-state'
 import {
+  PLUGIN_COMPOSER_SELECTION_CHANGED_CHANNEL,
+  type PluginComposerSelectionSnapshot
+} from '../../../shared/plugins/contributions/plugin-composer-selection'
+import {
   PLUGIN_OPEN_HTTP_LINK_CHANNEL,
   PLUGIN_VIEW_REPLY_CHANNEL,
   PLUGIN_VIEW_REQUEST_CHANNEL,
@@ -139,6 +143,19 @@ export const pluginsApi = {
     ipcRenderer.on(PLUGIN_STATUS_BAR_CHANGED_CHANNEL, listener)
     return () => {
       ipcRenderer.removeListener(PLUGIN_STATUS_BAR_CHANGED_CHANNEL, listener)
+    }
+  },
+  composerSelectionState: () => ipcRenderer.invoke('plugins:composerSelectionState'),
+  resolveComposerSelection: (request) =>
+    ipcRenderer.invoke('plugins:resolveComposerSelection', request),
+  onComposerSelectionChanged: (callback): (() => void) => {
+    const listener = (
+      _event: Electron.IpcRendererEvent,
+      snapshot: PluginComposerSelectionSnapshot
+    ) => callback(snapshot)
+    ipcRenderer.on(PLUGIN_COMPOSER_SELECTION_CHANGED_CHANNEL, listener)
+    return () => {
+      ipcRenderer.removeListener(PLUGIN_COMPOSER_SELECTION_CHANGED_CHANNEL, listener)
     }
   },
   onAutoUpdateChanged: (callback): (() => void) => {

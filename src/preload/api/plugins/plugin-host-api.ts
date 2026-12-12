@@ -44,6 +44,11 @@ import type { PluginGitSourceResolution } from '../../../shared/plugins/installa
 
 import type { PluginHostListEntry } from '../../../shared/plugins/plugin-list-entry'
 import type { PluginStatusBarOverrides } from '../../../shared/plugins/contributions/plugin-status-bar-state'
+import type {
+  PluginComposerSelection,
+  PluginComposerSelectionResolveRequest,
+  PluginComposerSelectionSnapshot
+} from '../../../shared/plugins/contributions/plugin-composer-selection'
 import type { PluginDeclaredSettingsSnapshot } from '../../../shared/plugins/contributions/plugin-settings-values'
 import type { PluginJsonValue } from '../../../shared/plugins/workers/plugin-host-api-storage-schemas'
 
@@ -287,6 +292,15 @@ export type PluginsApi = {
     text: string
   }) => Promise<EditorSaveHookDecision>
   onStatusBarChanged?: (callback: (overrides: PluginStatusBarOverrides) => void) => () => void
+  /** Pushed plugin composer selections and resolver hook state. Desktop only; older hosts reject. */
+  composerSelectionState?: () => Promise<PluginComposerSelectionSnapshot>
+  /** Runs pushed + `composer.selection.resolve` hooks for one workspace. Older hosts lack it. */
+  resolveComposerSelection?: (
+    request: PluginComposerSelectionResolveRequest
+  ) => Promise<PluginComposerSelection | null>
+  onComposerSelectionChanged?: (
+    callback: (snapshot: PluginComposerSelectionSnapshot) => void
+  ) => () => void
 }
 
 export type PluginAutoUpdateEvent = {
