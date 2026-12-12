@@ -195,7 +195,7 @@ function QuickTabBody({
       setQuickAgentOverride(agent)
       setQuickAgentPick({ agent, surface, draft, entry, contextKey: observation.contextKey })
     },
-    [observation.contextKey, pluginComposerSelection.selection]
+    [observation.contextKey, pluginComposerSelection.selection, setQuickAgentPick]
   )
 
   const handleCreate = useCallback(async (): Promise<void> => {
