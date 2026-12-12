@@ -5,6 +5,7 @@ import {
   rmSync,
   statSync,
   symlinkSync,
+  unlinkSync,
   writeFileSync,
   existsSync
 } from 'node:fs'
@@ -107,6 +108,22 @@ it('fences competing and stale guarded moves and never replaces a destination', 
       expect(await result(forbiddenSource)).toBe(4)
       expect(existsSync(source)).toBe(true)
     }
+    const coordination = join(root, '.orca-coordination')
+    const alias = join(root, 'move-alias')
+    mkdirSync(coordination)
+    symlinkSync(root, alias)
+    const redirectedTarget = join(alias, 'redirected')
+    writeFileSync(marker, payload(token, redirectedTarget))
+    const redirected = start(redirectedTarget)
+    expect(await ready(redirected)).toBe('locked\n')
+    const redirectedResult = result(redirected)
+    unlinkSync(alias)
+    symlinkSync(coordination, alias)
+    redirected.stdin.end('commit\n')
+    expect(await redirectedResult).toBe(4)
+    expect(existsSync(source)).toBe(true)
+    expect(existsSync(join(coordination, 'redirected'))).toBe(false)
+    writeFileSync(marker, payload(token, target))
     const disconnected = start()
     expect(await ready(disconnected)).toBe('locked\n')
     const disconnectedResult = result(disconnected)
