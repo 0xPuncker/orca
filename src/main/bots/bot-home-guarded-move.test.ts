@@ -96,6 +96,17 @@ it('fences competing and stale guarded moves and never replaces a destination', 
           resolve(code)
         })
       })
+    for (const reserved of [
+      '.orca-coordination',
+      '.ORCA-COORDINATION.',
+      'nested/.orca-coordination'
+    ]) {
+      const forbidden = start(join(root, reserved))
+      expect(await result(forbidden)).toBe(4)
+      const forbiddenSource = start(target, marker, 'forward', join(root, reserved))
+      expect(await result(forbiddenSource)).toBe(4)
+      expect(existsSync(source)).toBe(true)
+    }
     const disconnected = start()
     expect(await ready(disconnected)).toBe('locked\n')
     const disconnectedResult = result(disconnected)

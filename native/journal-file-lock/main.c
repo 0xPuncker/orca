@@ -168,6 +168,7 @@ int wmain(int argc, wchar_t **argv) {
 #include <libgen.h>
 #include <limits.h>
 #include <string.h>
+#include <strings.h>
 #include <sys/stat.h>
 #include <unistd.h>
 #ifdef __APPLE__
@@ -245,12 +246,32 @@ static int sync_directory(const char *main) {
   return synced ? 0 : fail_errno("sync", sync_error, 8);
 }
 
+/* Reserve coordination state even through case and trailing-dot aliases. */
+static int contains_coordination_folder(const char *path) {
+  const char *part = path;
+  const char *cursor = path;
+  const char *reserved = ".orca-coordination";
+  size_t reserved_len = strlen(reserved);
+  for (;;) {
+    if (*cursor == '/' || *cursor == '\0') {
+      const char *end = cursor;
+      while (end > part && (end[-1] == '.' || end[-1] == ' ')) end--;
+      if ((size_t)(end - part) == reserved_len && strncasecmp(part, reserved, reserved_len) == 0) return 1;
+      if (*cursor == '\0') return 0;
+      part = cursor + 1;
+    }
+    cursor++;
+  }
+}
+
 /* This process owns the lock until the syscall and directory sync complete. */
 static int guarded_rename(int argc, char **argv) {
   int invalidating = strcmp(argv[1], "--guarded-invalidate") == 0;
   if (argc != 10 || strlen(argv[4]) != 64 ||
       (strcmp(argv[9], "forward") != 0 && strcmp(argv[9], "rollback") != 0)) return 2;
   if (strchr(argv[5], '\n') || strchr(argv[6], '\n')) return 2;
+  if (!invalidating && (contains_coordination_folder(argv[5]) || contains_coordination_folder(argv[6])))
+    return fail("identity", "reserved", 4);
   for (const char *p = argv[4]; *p; p++) {
     if (!((*p >= '0' && *p <= '9') || (*p >= 'a' && *p <= 'f'))) return 2;
   }
