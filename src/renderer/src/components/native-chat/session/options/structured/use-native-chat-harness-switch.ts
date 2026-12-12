@@ -137,13 +137,12 @@ export function useNativeChatHarnessSwitch(args: {
       ? manualOverride.signature
       : null
 
-  useEffect(() => {
-    setManualOverride((current) =>
-      current && (current.scopeKey !== scopeKey || current.signature !== pluginSignature)
-        ? null
-        : current
-    )
-  }, [scopeKey, pluginSignature])
+  if (
+    manualOverride &&
+    (manualOverride.scopeKey !== scopeKey || manualOverride.signature !== pluginSignature)
+  ) {
+    setManualOverride(null)
+  }
 
   // Discard a stored pick once the chat moves away from the agent it was stamped against, without clobbering a newer pick.
   useEffect(() => {
