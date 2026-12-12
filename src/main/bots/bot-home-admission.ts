@@ -1,10 +1,10 @@
 import { createHash } from 'node:crypto'
-import { BOT_HOME_COORDINATION_DIRECTORY } from '../../shared/bots/bot-folder-name'
 import { constants } from 'node:fs'
 import { lstat, mkdir, open, realpath } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
 import { acquireJournalLegacyFileLock } from '../native-chat/agent-session-journal/journal-legacy-file-lock'
 import { readBotFolderRenameIntent } from './bot-folder-rename-intent'
+import { BOT_HOME_COORDINATION_DIRECTORY } from './bot-home-coordination-name'
 
 export type BotHomeRootIdentity = { device: string; inode: string }
 

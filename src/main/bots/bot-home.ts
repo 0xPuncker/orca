@@ -3,7 +3,6 @@ import { mkdir, readdir, readFile, rm, stat, writeFile } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { getAppEnvironment } from '../../shared/app-lifecycle/app-environment'
-import { isBotHomeCoordinationFolder } from '../../shared/bots/bot-folder-name'
 import {
   isImmutableBotSnapshot,
   markImmutableBotSnapshot
@@ -20,6 +19,7 @@ import { writeLocalTextFileWithDiskPrecondition } from '../filesystem/local-file
 import { durableWriteTempPath, writeFileDurable } from '../filesystem/durable-file-write'
 import { getCanonicalUserDataPath } from '../persistence/loading-store/user-data-path'
 import { profileStateRoot, type ProfileStatePaths } from './profile-state-root'
+import { isBotHomeCoordinationFolder } from './bot-home-coordination-name'
 
 /** The disk a bot home lives on; only this computer's today, an SSH/WSL adapter later. */
 export type BotHomeFilesystem = {
