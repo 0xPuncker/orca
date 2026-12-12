@@ -198,6 +198,7 @@ export type PluginsApi = {
   /** A components panel's persisted atoms (desktop only); see plugin-panel-state.ts. */
   panelState?: (args: PluginPanelStateRequest) => Promise<PluginPanelStateResult>
   /** One open panel's pushes (`PluginPanelPush`, unvalidated); desktop only. Returns unsubscribe. */
+  closeRouterStatusPanel?: (sessionToken: string) => Promise<void>
   subscribePanelPush?: (sessionToken: string, listener: (push: unknown) => void) => () => void
   /** The settings a plugin declares and their current values; null when it declares none. */
   getSettings?: (args: { pluginKey: string }) => Promise<PluginDeclaredSettingsSnapshot | null>

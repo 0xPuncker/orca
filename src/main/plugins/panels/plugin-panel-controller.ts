@@ -26,6 +26,7 @@ import {
   type PluginPanelSessionBinding,
   type ResolvedPluginPanelSession
 } from './panel-lifetime/plugin-panel-sessions'
+import { executeRouterStatusCall, panelHostCaller } from './router-status-panel'
 import type { PluginPanelCaller } from '../../../shared/plugins/workers/plugin-panel-bridge-protocol'
 
 type PluginPanelControllerOptions = {
@@ -167,16 +168,19 @@ export class PluginPanelController {
     if (!this.isCurrent(binding)) {
       return { ok: false, code: 'unavailable', error: 'panel session is no longer available' }
     }
-    return this.options.executeHostCall(
+    return executeRouterStatusCall(
       binding.pluginKey,
+      binding.surface === 'panel' ? binding.contributionId : '',
       parsed.data.action,
       parsed.data.params,
-      binding.surface,
-      {
-        ...(origin.desktop ? { webContentsId: origin.callerWebContentsId } : {}),
-        ...(origin.desktop && parsed.data.click ? { click: parsed.data.click } : {}),
-        panel: panelCaller(binding)
-      }
+      () =>
+        this.options.executeHostCall(
+          binding.pluginKey,
+          parsed.data.action,
+          parsed.data.params,
+          binding.surface,
+          panelHostCaller(origin, parsed.data.click, panelCaller(binding))
+        )
     )
   }
 
