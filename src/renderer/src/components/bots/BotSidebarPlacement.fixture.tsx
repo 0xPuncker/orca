@@ -104,3 +104,9 @@ export const savedOrder = placement({})
 
 /** Docs writer pinned, then group chats first, then the other bots. */
 export const pinnedGroupsFirst = placement({ pinnedIds: ['local/docs'], groupsFirst: true })
+
+/** Writers room starred as a favorite, above the pinned Docs writer. */
+export const favoriteGroup = placement({
+  favoriteGroupIds: ['local/writers'],
+  pinnedIds: ['local/docs']
+})

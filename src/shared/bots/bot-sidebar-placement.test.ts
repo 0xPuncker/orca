@@ -44,6 +44,16 @@ describe('Bots section owner placement', () => {
     ])
   })
 
+  it('lists favorite group chats above pinned rows, and never a bot as a favorite', () => {
+    const view = {
+      ...DEFAULT_BOT_SIDEBAR_VIEW,
+      sortBy: 'name' as const,
+      pinnedIds: ['b3'],
+      favoriteGroupIds: ['g2', 'b1']
+    }
+    expect(ids(arrangeBotSidebarEntries(entries, view, awake)).slice(0, 2)).toEqual(['g2', 'b3'])
+  })
+
   it('ignores pins of rows that are gone', () => {
     const view = { ...DEFAULT_BOT_SIDEBAR_VIEW, pinnedIds: ['missing', 'b2'] }
     expect(ids(arrangeBotSidebarEntries(entries, view, awake))[0]).toBe('b2')
@@ -57,7 +67,8 @@ describe('Bots section owner placement', () => {
   it('reads old or bad saved options as no pins and mixed groups', () => {
     expect(normalizeBotSidebarView({ sortBy: 'manual' })).toMatchObject({
       groupsFirst: false,
-      pinnedIds: []
+      pinnedIds: [],
+      favoriteGroupIds: []
     })
     expect(
       normalizeBotSidebarView({ groupsFirst: true, pinnedIds: ['a', 'a', 3, '', 'b'] })

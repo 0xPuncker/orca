@@ -43,6 +43,7 @@ import { BotShareMark, useBotShareLine } from './sharing/BotShareMark'
 import { useSharedBotHostOf } from '@/runtime/hosts/shared-bot-hosts/shared-bot-host-catalog'
 import { BotTeamShareDialogHost } from './team-share/BotTeamShareDialogHost'
 import { useBotPanelSharing } from './team-share/use-bot-panel-sharing'
+import { BotSidebarPlacementMark } from './BotSidebarPlacementMarks'
 
 type BotRowFold = {
   folded: boolean
@@ -106,7 +107,13 @@ export function BotRow({
       <BotSidebarRow
         avatar={<BotAvatar bot={bot} className="size-8 rounded-md text-sm" />}
         name={bot.name}
-        nameMark={shareLine ? <BotShareMark line={shareLine} /> : null}
+        nameMark={
+          shareLine ? (
+            <BotShareMark line={shareLine} />
+          ) : (
+            <BotSidebarPlacementMark entryId={botSidebarEntryKey(bot)} />
+          )
+        }
         workspaceId={workspaceId}
         hostId={bot.hostId}
         status={offline ? null : status}

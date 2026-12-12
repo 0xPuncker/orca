@@ -11,7 +11,8 @@ export const BotSidebarViewParam = lazyZodSchema(() =>
     hideSharedBots: z.boolean().optional(),
     hideSleepingWorkers: z.boolean(),
     groupsFirst: z.boolean().optional(),
-    pinnedIds: z.array(z.string()).max(500).optional()
+    pinnedIds: z.array(z.string()).max(500).optional(),
+    favoriteGroupIds: z.array(z.string()).max(500).optional()
   })
 )
 
