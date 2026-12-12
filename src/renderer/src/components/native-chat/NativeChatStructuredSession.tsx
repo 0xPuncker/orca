@@ -177,7 +177,7 @@ export function NativeChatStructuredSession(props: Omit<NativeChatStructuredView
     surface.find.isOpen
   )
   const forks = useNativeChatPaneFork(activeProps, controller, ownerWorktreeId)
-  const harnessSwitch = usePluginAwareHarnessSwitch({
+  const { harnessSwitch, composerSendGuard } = usePluginAwareHarnessSwitch({
     sessionId: props.sessionId,
     target: props.target,
     activeAgent,
@@ -198,6 +198,7 @@ export function NativeChatStructuredSession(props: Omit<NativeChatStructuredView
     optionPickerRequest,
     setOptionPickerRequest,
     harnessSwitch,
+    composerSendGuard,
     onError: reportComposerError,
     reveal: submits,
     sendBlockedReason: hostSendGate.sendBlockedReason ?? install.sendBlockedReason

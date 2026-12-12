@@ -1,6 +1,7 @@
 import { useNativeChatHarnessSwitch } from './use-native-chat-harness-switch'
 import {
   usePluginComposerWorkspaceTarget,
+  usePluginComposerSendGuard,
   useWorkspacePluginComposerSelection
 } from '@/store/plugins/composer/plugin-composer-selection'
 import { useEffect, useRef } from 'react'
@@ -80,9 +81,14 @@ export function usePluginAwareHarnessSwitch(
     optionsSurface: SessionOptionsSurface | null
     optionSnapshot: readonly SessionOptionDescriptor[]
   }
-): ReturnType<typeof useNativeChatHarnessSwitch> {
+): {
+  harnessSwitch: ReturnType<typeof useNativeChatHarnessSwitch>
+  composerSendGuard: (agent: string) => Promise<() => boolean>
+} {
   const target = usePluginComposerWorkspaceTarget(args.worktreeId ?? null)
   const selection = useWorkspacePluginComposerSelection(target)
   usePluginComposerOptionSync({ ...args, pluginSelection: selection })
-  return useNativeChatHarnessSwitch({ ...args, pluginSelection: selection })
+  const harnessSwitch = useNativeChatHarnessSwitch({ ...args, pluginSelection: selection })
+  const composerSendGuard = usePluginComposerSendGuard(target, args.activeAgent)
+  return { harnessSwitch, composerSendGuard }
 }

@@ -96,13 +96,15 @@ export function useNativeChatStructuredComposerTransport(args: {
   sendThroughLaunch: (
     text: string,
     requiresSession: boolean,
-    send: () => boolean | 'queued'
+    send: () => boolean | 'queued',
+    canIssue: () => Promise<() => boolean>
   ) => boolean | 'queued'
   starting: boolean
   transportEnabled: boolean
   worktreeId: string | undefined
   optionPickerRequest: NativeChatOptionPickerRequest | null
   setOptionPickerRequest: Dispatch<SetStateAction<NativeChatOptionPickerRequest | null>>
+  composerSendGuard: (agent: string) => Promise<() => boolean>
   harnessSwitch?: NativeChatHarnessSwitchControl | null
   onError: NativeChatStructuredComposerTransport['onError']
   reveal: { revealLatest: () => void; captureRevealLatest: () => () => void }
@@ -111,7 +113,7 @@ export function useNativeChatStructuredComposerTransport(args: {
 }): NativeChatStructuredComposerTransport {
   const { props, controller, forks, sendThroughLaunch, starting, worktreeId, optionPickerRequest } =
     args
-  const { setOptionPickerRequest, onError, harnessSwitch } = args
+  const { setOptionPickerRequest, onError, harnessSwitch, composerSendGuard } = args
   const { revealLatest: onSubmitted, captureRevealLatest: captureAdmittedReveal } = args.reveal
   const { transportEnabled } = args
   const t = useTranslate()
@@ -182,16 +184,24 @@ export function useNativeChatStructuredComposerTransport(args: {
           onError(nativeChatSessionAttachmentNotReadyNotice(props.agent, true))
           return false
         }
-        return sendThroughLaunch(text, requiresSession, () =>
-          controller.send(
-            text,
-            attachments.map(({ path, connectionId }) => ({
-              path,
-              previewUri: path,
-              ...(connectionId ? { connectionId } : {})
-            })),
-            ...request
-          )
+        const canIssue = () => composerSendGuard(request[0]?.targetSelection?.agent ?? props.agent)
+        return sendThroughLaunch(
+          text,
+          requiresSession,
+          () =>
+            controller.send(
+              text,
+              attachments.map(({ path, connectionId }) => ({
+                path,
+                previewUri: path,
+                ...(connectionId ? { connectionId } : {})
+              })),
+              {
+                ...request[0],
+                canIssue
+              }
+            ),
+          canIssue
         )
       },
       dispatchCommand: (
@@ -275,6 +285,7 @@ export function useNativeChatStructuredComposerTransport(args: {
     onSubmitted,
     captureAdmittedReveal,
     harnessSwitch,
+    composerSendGuard,
     optionPickerRequest,
     props.agent,
     props.sessionId,

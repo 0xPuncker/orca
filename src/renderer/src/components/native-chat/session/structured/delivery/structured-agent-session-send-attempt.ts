@@ -124,6 +124,7 @@ function sharedBotHostAnswer(error: unknown): StructuredAgentSessionSendAttempt 
 export async function attemptStructuredAgentSessionSend(args: {
   entry: StructuredAgentSessionPendingSend
   target: RuntimeClientTarget
+  canIssue?: () => Promise<() => boolean>
   beforeIssue: () => void
   abandoned: () => boolean
   reconcile: (uncertain: boolean) => void
@@ -163,6 +164,20 @@ export async function attemptStructuredAgentSessionSend(args: {
   }
   if (fence === null && !shared) {
     return { kind: 'not-sent', parts: NOT_SENT }
+  }
+  let allowed = true
+  try {
+    allowed = args.canIssue ? (await args.canIssue())() : true
+  } catch {
+    allowed = false
+  }
+  if (!allowed) {
+    return args.abandoned()
+      ? null
+      : { kind: 'not-sent', parts: [{ text: 'Not allowed by workspace policy' }, 'notDoneSend'] }
+  }
+  if (args.abandoned()) {
+    return null
   }
   args.beforeIssue()
   const params = structuredAgentSessionMessageSendMutation({

@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { create } from 'zustand'
 import {
   EMPTY_PLUGIN_COMPOSER_SELECTION_SNAPSHOT,
@@ -203,4 +203,61 @@ export function useWorkspacePluginComposerSelection(
     return hookState.selection
   }
   return pushed
+}
+
+/** Recheck the outgoing agent after asynchronous send preparation. */
+export function usePluginComposerSendGuard(
+  target: PluginComposerWorkspaceTarget,
+  activeAgent: string
+) {
+  const alive = useRef(true)
+  useEffect(() => {
+    alive.current = true
+    return () => {
+      alive.current = false
+    }
+  }, [])
+  const latest = useRef({ target, activeAgent })
+  latest.current = { target, activeAgent }
+  const expected = JSON.stringify({ target, activeAgent })
+  return useCallback(
+    async (agent: string): Promise<() => boolean> => {
+      for (let attempt = 0; attempt < 3; attempt++) {
+        const snapshot = usePluginComposerSelectionStore.getState().snapshot
+        if (!snapshot.hasResolverHook && Object.keys(snapshot.selections).length === 0) {
+          return () => snapshot === usePluginComposerSelectionStore.getState().snapshot
+        }
+        if (!alive.current || JSON.stringify(latest.current) !== expected) {
+          return () => false
+        }
+        const current = latest.current.target
+        let selection = resolvePushedComposerSelection(snapshot.selections, current)
+        if (snapshot.hasResolverHook && window.api?.plugins?.resolveComposerSelection) {
+          try {
+            selection = await window.api.plugins.resolveComposerSelection(current)
+          } catch {
+            // Resolver failure leaves the pushed policy in effect.
+          }
+        }
+        if (
+          !alive.current ||
+          expected !== JSON.stringify(latest.current) ||
+          snapshot !== usePluginComposerSelectionStore.getState().snapshot
+        ) {
+          continue
+        }
+        const allowed =
+          selection?.mode !== 'enforce' ||
+          !selection.allow?.length ||
+          selection.allow.includes(agent)
+        return () =>
+          allowed &&
+          alive.current &&
+          expected === JSON.stringify(latest.current) &&
+          snapshot === usePluginComposerSelectionStore.getState().snapshot
+      }
+      return () => false
+    },
+    [expected]
+  )
 }

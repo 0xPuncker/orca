@@ -448,6 +448,8 @@ Hooks run in the workers of the Orca that handles the request, before it acts: f
 | `editor.save.before` | `{ workspaceId: string \| null; path: string; languageId?: string; text: string }` | `{ deny: string }` | `text` | The person is about to save a text file from an Orca editor tab (an explicit save, not autosave). Change `text` with `next` (format on save) or return `{ deny }` to refuse the save, which shows your reason. Edits made while the hook ran stay unsaved. |
 | `composer.selection.resolve` | `{ workspaceId: string \| null; workspaceIdentityKey?: string \| null; hostId?: string \| null; path?: string \| null; allow?: string[]; agent?: string \| null; model?: string \| null; effort?: string \| null; mode?: "observe" \| "enforce"; reason?: string }` | none | `allow`, `agent`, `model`, `effort`, `mode`, `reason` | Requires `composer:write`. A chat composer is resolving its active agent, model, effort and allowed-agent list for a workspace (on open or after `composer.refresh`). Update `agent`, `model`, `effort`, `allow`, `mode` or `reason` with `next`; never denies and always fails open on error or timeout. |
 
+For existing structured chats, Orca re-resolves enforcing policy before issuing each send RPC, after local preparation; a refused send returns to the composer. Policy changes after a request has been issued do not revoke or retry it, and host-side queues are outside this renderer check.
+
 ## Errors
 
 A failed call rejects with an `Error` carrying `code`, `message`, `retryable` and, for `rate_limited`, `retryAfterMs`. Treat a code not listed here as `action_failed`:
