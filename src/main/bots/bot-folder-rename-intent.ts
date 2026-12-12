@@ -1,9 +1,10 @@
 import { createHash, randomUUID } from 'node:crypto'
 import { constants } from 'node:fs'
-import { link, lstat, mkdir, open, unlink } from 'node:fs/promises'
+import { lstat, mkdir, open, unlink } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
 import { z } from 'zod'
 import { lazyZodSchema } from '../../shared/schema/lazy-zod-schema'
+import { renameDirectoryNoReplace } from '../filesystem/rename-directory-no-replace'
 
 const Folder = lazyZodSchema(() =>
   z
@@ -76,19 +77,16 @@ export async function writeBotFolderRenameIntent(
     await handle.close()
   }
   try {
-    try {
-      await link(stage, target)
-    } catch (error) {
-      if (error instanceof Error && 'code' in error && error.code === 'EEXIST') {
-        throw new Error('bot_folder_intent_exists')
-      }
-      throw error
+    await renameDirectoryNoReplace(stage, target)
+  } catch (error) {
+    if (error instanceof Error && error.message === 'destination_exists') {
+      await unlink(stage)
+      await syncDirectory(directory)
+      throw new Error('bot_folder_intent_exists')
     }
-    await syncDirectory(directory)
-  } finally {
-    await unlink(stage)
-    await syncDirectory(directory)
+    throw new Error('bot_folder_intent_outcome_unknown', { cause: error })
   }
+  await syncDirectory(directory)
 }
 
 export async function readBotFolderRenameIntent(

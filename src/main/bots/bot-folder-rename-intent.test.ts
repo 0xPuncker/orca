@@ -71,6 +71,34 @@ it('publishes a bounded intent once and rejects corrupt or mismatched records', 
   }
 })
 
+it('blocks an interrupted legacy hard-link publication without removing either name', async () => {
+  const root = mkdtempSync(join(tmpdir(), 'orca-rename-intent-'))
+  try {
+    if (process.platform === 'win32') {
+      await expect(writeBotFolderRenameIntent(root, intent)).rejects.toThrow(
+        'bot_folder_intent_unsupported'
+      )
+      return
+    }
+    const target = botFolderRenameIntentPath(root, intent.botId)
+    mkdirSync(join(root, 'bot-folder-rename-intents'), { mode: 0o700 })
+    const stage = `${target}.interrupted.tmp`
+    execFileSync('node', [
+      '-e',
+      `const fs = require('node:fs'); fs.writeFileSync(process.argv[1], process.argv[3]); fs.linkSync(process.argv[1], process.argv[2]); process.exit(0)`,
+      stage,
+      target,
+      JSON.stringify(intent)
+    ])
+    await expect(readBotFolderRenameIntent(root, intent.botId)).rejects.toThrow(
+      'bot_folder_intent_unavailable'
+    )
+    expect(readFileSync(stage, 'utf8')).toBe(readFileSync(target, 'utf8'))
+  } finally {
+    rmSync(root, { recursive: true, force: true })
+  }
+})
+
 it('reads a published intent in a fresh process', async () => {
   const root = mkdtempSync(join(tmpdir(), 'orca-rename-intent-'))
   try {
