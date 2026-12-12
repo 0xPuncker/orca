@@ -253,6 +253,23 @@ describe('composer.selection.resolve pull hook dispatch and fail-open fallback',
     expect(await pending).toBeNull()
   })
 
+  it('signals unstable policy after every resolver snapshot changes', async () => {
+    const state = new PluginComposerSelectionState()
+    setPluginHookRunner({
+      wants: () => true,
+      run: async (_event, payload) => {
+        state.refresh()
+        return { kind: 'continue', payload }
+      }
+    })
+    await expect(
+      resolvePluginComposerSelectionForRequest(
+        { options: { composerSelection: state } },
+        { workspaceId: 'ws-1' }
+      )
+    ).rejects.toThrow('COMPOSER_SELECTION_UNSTABLE')
+  })
+
   it('fails open to pushed baseline (or null) when hook throws, times out, or returns malformed data', async () => {
     const state = new PluginComposerSelectionState()
     const logs: string[] = []
