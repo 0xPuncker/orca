@@ -78,11 +78,22 @@ it('retains only the known exhausted window for the same account until reset', (
         previous()
       ).weekly?.usedPercent
     ).toBe(5)
-    vi.setSystemTime(now + 86400000)
-    expect(service.merge(failure(), previous()).weekly).toBeNull()
     const noEvidence = previous()
     noEvidence.weekly = { ...noEvidence.weekly!, nativeQuotaExhausted: false }
     expect(service.merge(failure(), noEvidence).weekly).toBeNull()
+    const oauth = {
+      ...noEvidence,
+      usageMetadata: { readingAccount: account, source: 'oauth' as const }
+    }
+    const once = service.merge(failure(), oauth)
+    expect(once.weekly?.usedPercent).toBe(100)
+    const twice = service.merge(failure(), once)
+    expect(twice.weekly?.usedPercent).toBe(100)
+    expect(twice.usageMetadata?.readingAccount).toEqual(account)
+    const roundedPartial = { ...oauth, weekly: { ...oauth.weekly!, usedPercent: 99.999 } }
+    expect(service.merge(failure(), roundedPartial).weekly).toBeNull()
+    vi.setSystemTime(now + 86400000)
+    expect(service.merge(failure(), twice).weekly).toBeNull()
   } finally {
     service.stop()
   }

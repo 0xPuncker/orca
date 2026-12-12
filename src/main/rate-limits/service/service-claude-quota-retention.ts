@@ -16,8 +16,14 @@ export function retainClaudeQuotaOnRateLimit(
   ) {
     return null
   }
+  const oauth =
+    (previous.usageMetadata?.lastSuccessfulSource ?? previous.usageMetadata?.source) === 'oauth'
   const exhausted = (window: RateLimitWindow | null): RateLimitWindow | null =>
-    window?.nativeQuotaExhausted && window.resetsAt !== null ? window : null
+    window?.resetsAt !== null &&
+    window?.resetsAt !== undefined &&
+    (window.nativeQuotaExhausted || (oauth && window.usedPercent === 100))
+      ? window
+      : null
   return {
     ...fresh,
     updatedAt: previous.updatedAt,

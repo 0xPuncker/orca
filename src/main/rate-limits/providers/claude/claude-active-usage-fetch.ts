@@ -170,7 +170,7 @@ async function readActiveClaudeRateLimits(
             rateLimitResetCredits: summarizeClaudeResetCredits(claudeResetGrants)
           }
         : {}),
-      usageMetadata: { ...usage.usageMetadata, ...metadata }
+      usageMetadata: { ...usage.usageMetadata, ...metadata, source: 'oauth' }
     }
   } catch (error) {
     // Only a token past its stored expiry stays rejected; a valid token's 401 blip retries next pass.
