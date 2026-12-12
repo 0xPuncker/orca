@@ -228,3 +228,25 @@ it('leaves advisory and disabled policy unrestricted', async () => {
   expect((await result.current('claude'))()).toBe(true)
   resetPluginComposerSelectionWatchForTests()
 })
+
+it('refuses a send when the host reports unstable policy', async () => {
+  Object.defineProperty(window, 'api', {
+    configurable: true,
+    value: {
+      plugins: {
+        resolveComposerSelection: async () => {
+          throw new Error('COMPOSER_SELECTION_UNSTABLE')
+        }
+      }
+    }
+  })
+  usePluginComposerSelectionStore.setState({
+    snapshot: { version: 1, selections: {}, hasResolverHook: true }
+  })
+  const { result, unmount } = renderHook(() =>
+    usePluginComposerSendGuard({ workspaceId: 'one' }, 'claude', { current: true })
+  )
+  expect((await result.current('claude'))()).toBe(false)
+  unmount()
+  resetPluginComposerSelectionWatchForTests()
+})

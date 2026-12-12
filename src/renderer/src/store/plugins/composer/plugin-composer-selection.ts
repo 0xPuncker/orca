@@ -4,6 +4,7 @@ import {
   EMPTY_PLUGIN_COMPOSER_SELECTION_SNAPSHOT,
   isNonEmptyComposerSelection,
   resolvePushedComposerSelection,
+  PLUGIN_COMPOSER_SELECTION_UNSTABLE,
   type PluginComposerSelection,
   type PluginComposerSelectionResolveRequest,
   type PluginComposerSelectionSnapshot
@@ -242,7 +243,10 @@ export function usePluginComposerSendGuard(
         if (snapshot.hasResolverHook && window.api?.plugins?.resolveComposerSelection) {
           try {
             selection = await window.api.plugins.resolveComposerSelection(current)
-          } catch {
+          } catch (error) {
+            if (String(error).includes(PLUGIN_COMPOSER_SELECTION_UNSTABLE)) {
+              return () => false
+            }
             // Resolver failure leaves the pushed policy in effect.
           }
         }
