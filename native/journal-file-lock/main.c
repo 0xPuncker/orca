@@ -14,6 +14,9 @@
  * failed.
  * On OS failure, stdout also carries "failed <step> <errno class>" without file details.
  */
+#ifndef _WIN32
+#define _GNU_SOURCE
+#endif
 #include <stdio.h>
 
 static int fail(const char *step, const char *code, int status) {
@@ -87,6 +90,12 @@ static int remove_companion(const wchar_t *main, const wchar_t *suffix) {
 }
 
 int wmain(int argc, wchar_t **argv) {
+  if (argc == 4 && wcscmp(argv[1], L"--rename-no-replace") == 0) {
+    if (MoveFileW(argv[2], argv[3])) return 0;
+    DWORD error = GetLastError();
+    if (error == ERROR_ALREADY_EXISTS || error == ERROR_FILE_EXISTS) return fail("rename", "EEXIST", 9);
+    return fail_windows("rename", error, 8);
+  }
   if (argc != 2 && argc != 3) return 2;
   int check = argc == 3 && wcscmp(argv[2], L"--check") == 0;
   if (argc == 3 && !check) return 2;
@@ -162,6 +171,7 @@ int wmain(int argc, wchar_t **argv) {
 #include <sys/mount.h>
 #else
 #include <sys/vfs.h>
+#include <sys/syscall.h>
 #endif
 
 static int fail_errno(const char *step, int error, int status) {
@@ -228,6 +238,19 @@ static int sync_directory(const char *main) {
 }
 
 int main(int argc, char **argv) {
+  if (argc == 4 && strcmp(argv[1], "--rename-no-replace") == 0) {
+    int result;
+#ifdef __APPLE__
+    result = renamex_np(argv[2], argv[3], RENAME_EXCL);
+#elif defined(SYS_renameat2)
+    result = (int)syscall(SYS_renameat2, AT_FDCWD, argv[2], AT_FDCWD, argv[3], 1U);
+#else
+    return fail("rename", "unsupported", 4);
+#endif
+    if (result == 0) return 0;
+    if (errno == EEXIST || errno == ENOTEMPTY) return fail("rename", "EEXIST", 9);
+    return fail_errno("rename", errno, 8);
+  }
   if (argc != 2 && argc != 3) return 2;
   int check = argc == 3 && strcmp(argv[2], "--check") == 0;
   if (argc == 3 && !check) return 2;
