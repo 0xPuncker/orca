@@ -24,6 +24,7 @@ import { botErrorMessage } from './bot-presentation'
 import { botGroupFaces } from '../../../../shared/bots/bot-group-face-layout'
 import { BotGroupFaces } from './BotGroupFaces'
 import { BotSidebarPinMenuItem } from './BotSidebarPinMenuItem'
+import { BotGroupFavoriteMenuItem, BotSidebarPlacementMark } from './BotSidebarPlacementMarks'
 import { botSidebarEntryKey } from './bot-sidebar-entry-keys'
 
 const createBotGroupStatusSelector = () =>
@@ -74,6 +75,7 @@ export function BotGroupRow({
         />
       }
       name={group.name}
+      nameMark={<BotSidebarPlacementMark entryId={botSidebarEntryKey(group)} />}
       workspaceId={workspaceId}
       hostId={LOCAL_EXECUTION_HOST_ID}
       status={status}
@@ -111,6 +113,7 @@ export function BotGroupRow({
             <Users className="size-3.5" />
             {t('bots.groups.manageMembersMenu', 'Manage members…')}
           </ContextMenuItem>
+          <BotGroupFavoriteMenuItem entryId={botSidebarEntryKey(group)} />
           <BotSidebarPinMenuItem entryId={botSidebarEntryKey(group)} />
         </>
       }
