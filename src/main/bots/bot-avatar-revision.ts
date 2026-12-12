@@ -5,6 +5,7 @@ import { lazyZodSchema } from '../../shared/schema/lazy-zod-schema'
 import {
   BOT_AVATAR_FILE,
   isBotAvatarImage,
+  isUploadAvatar,
   parseBotAvatar,
   uploadAvatar
 } from '../../shared/bot-avatar'
@@ -90,6 +91,38 @@ export async function readBotHomePicture(homes: RevisionHomes, bot: Bot): Promis
       generatedOverMascot: home.generatedOverMascot
     }
   }
+}
+
+/** Recovers a revisionless `upload:<hash>` from `bot.json` only when the store has no avatar or revision yet and `avatar.png` exists. */
+export async function readLegacyHomeUploadAvatar(
+  homes: RevisionHomes,
+  bot: Bot,
+  folderPath?: string
+): Promise<string | null> {
+  if (
+    bot.avatar !== null ||
+    bot.avatarRevision !== undefined ||
+    bot.avatarRevisionEpoch !== undefined
+  ) {
+    return null
+  }
+  const folder = folderPath ?? botHomeFolder(bot, homes.botsRoot())
+  const text = await homes.filesystem.readText(join(folder, 'bot.json')).catch(() => null)
+  if (!text) {
+    return null
+  }
+  let record: unknown
+  try {
+    record = JSON.parse(text)
+  } catch {
+    return null
+  }
+  const parsed = homePicture.safeParse(record)
+  if (!parsed.success || parsed.data.id !== bot.id || !isUploadAvatar(parsed.data.avatar)) {
+    return null
+  }
+  const image = await homes.filesystem.statFile(join(folder, BOT_AVATAR_FILE))
+  return image && image.size > 0 ? parsed.data.avatar : null
 }
 
 export function knownBotPicture(home: HomePicture): Bot {

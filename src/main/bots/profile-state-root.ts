@@ -4,6 +4,7 @@ import { basename, dirname, join } from 'node:path'
 import { getAppEnvironment, hasAppEnvironment } from '../../shared/app-lifecycle/app-environment'
 import { normalizeRuntimePathForComparison } from '../../shared/file-access/cross-platform-path'
 import { getCanonicalUserDataPath } from '../persistence/loading-store/user-data-path'
+import { CUSTOM_BUILD_APP_NAME } from '../custom-build/custom-build-name'
 
 export type ProfileStatePaths = {
   userData: string
@@ -47,6 +48,7 @@ export function profileStateRoot(paths: ProfileStatePaths = resolveProfileStateP
   const standardProfiles = [
     join(paths.appData, 'orca'),
     join(paths.appData, 'orca-dev'),
+    join(paths.appData, CUSTOM_BUILD_APP_NAME),
     join(paths.home, '.orca'),
     ...(paths.xdgDataHome ? [join(paths.xdgDataHome, 'Orca')] : [])
   ].map(comparable)

@@ -265,5 +265,57 @@ describe('BotController', () => {
       )
       expect((await bots.setAvatarImage(bot.id, squarePng(512, 1), 1)).avatarRevision).toBe(2)
     })
+
+    it('reads avatar.png from the bound folder workspace when botsRoot differs and reconciles upload avatars from bot.json', async () => {
+      const bot = await bots.create({ name: 'Boss' })
+      const bytes = squarePng(512, 9)
+      const saved = await bots.setAvatarImage(bot.id, bytes)
+
+      // Revisioned bot.json written by another profile sharing ~/.orca/bots.
+      store.saveBot({
+        ...bot,
+        avatar: null,
+        avatarRevision: undefined,
+        avatarRevisionEpoch: undefined
+      })
+      expect(await bots.readAvatarImage(bot.id)).toEqual(Buffer.from(bytes))
+      await bots.reconcileHomePictures()
+      expect(bots.list().find((entry) => entry.id === bot.id)?.avatar).toBe(saved.avatar)
+
+      // Revisionless legacy bot.json with upload:<hash> when store has no avatar yet.
+      const realFolder = join(botsRoot(), bot.folder)
+      const manifest = JSON.parse(readFileSync(join(realFolder, 'bot.json'), 'utf8'))
+      delete manifest.avatarRevision
+      delete manifest.avatarRevisionEpoch
+      writeFileSync(join(realFolder, 'bot.json'), JSON.stringify(manifest, null, 2))
+      store.saveBot({
+        ...bot,
+        avatar: null,
+        avatarRevision: undefined,
+        avatarRevisionEpoch: undefined
+      })
+      expect(await bots.readAvatarImage(bot.id)).toEqual(Buffer.from(bytes))
+      await bots.reconcileHomePictures()
+      expect(bots.list().find((entry) => entry.id === bot.id)?.avatar).toBe(saved.avatar)
+
+      // Bound local folderWorkspace fallback when botsRoot differs from the real folder path.
+      const emptyRoot = mkdtempSync(join(tmpdir(), 'orca-empty-bots-root-'))
+      try {
+        const isolatedBots = new BotController({
+          getStore: () => store,
+          notifyBotsWritten: vi.fn(),
+          createFolderWorkspace: vi.fn(),
+          deleteFolderWorkspace: vi.fn(async () => undefined),
+          deleteBotAutomations: vi.fn(async () => undefined),
+          botsRoot: () => emptyRoot,
+          slackIconsRoot: () => join(emptyRoot, 'slack-icons'),
+          filesystem: localBotHomeFilesystem
+        })
+        store.updateFolderWorkspace(bot.folderWorkspaceId, { folderPath: realFolder })
+        expect(await isolatedBots.readAvatarImage(bot.id)).toEqual(Buffer.from(bytes))
+      } finally {
+        rmSync(emptyRoot, { recursive: true, force: true })
+      }
+    })
   })
 })

@@ -7,7 +7,6 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useAppStore } from '@/store'
 import { Button } from '@/components/ui/button'
 import { toast } from 'sonner'
-import { useBots } from '@/lib/bot-catalog'
 import { useBotGroups } from '@/lib/bot-group-list'
 import { botGroupRoomLabel } from '@/lib/bot-group-room-label'
 import { useBotGroupTranscript } from './use-bot-group-transcript'
@@ -39,7 +38,7 @@ import { NativeChatSurface, NativeChatSurfaceFindBar } from '../native-chat/Nati
 import { useBotGroupLinkContextFor, type BotGroupRoomLinks } from './use-bot-group-room-links'
 import { MessageRow } from '../native-chat/messages/rows/NativeChatMessageRow'
 import { BotGroupSessionReader, useBotGroupSessions } from './BotGroupSessionReader'
-import { BotGroupTurn } from './BotGroupTurn'
+import { BotGroupTurn, useGroupHostBotAvatars } from './BotGroupTurn'
 import { BotGroupRemoteAsk } from './BotGroupRemoteAsk'
 import { BotGroupTranscriptRows, useBotGroupTranscriptRows } from './bot-group-transcript-rows'
 import type { NativeChatMessage } from '../../../../shared/native-chat/native-chat-types'
@@ -60,7 +59,6 @@ export function BotGroupChat({
   isVisible,
   isFocusedGroup
 }: {
-  /** The room tab's entity: the group's id, or one of its threads'. */
   roomId: string
   tabId: string
   isVisible: boolean
@@ -71,7 +69,6 @@ export function BotGroupChat({
   const place = findBotGroupRoom(groups, roomId)
   const placeGroup = place?.group
   const threadId = place?.threadId
-  // Thread rooms derive a `{ ...group, members }` view; memoize so `readers` stays stable while transcript data is loading.
   const found = useMemo(
     () => (placeGroup ? botGroupRoom(placeGroup, threadId) : undefined),
     [placeGroup, threadId]
@@ -82,7 +79,6 @@ export function BotGroupChat({
       useAppStore.getState().setTabLabel(tabId, roomName)
     }
   }, [tabId, roomName])
-  const bots = useBots()
 
   const [error, setError] = useState<string | null>(null)
   const { sessions, report } = useBotGroupSessions()
@@ -92,6 +88,7 @@ export function BotGroupChat({
     isVisible,
     setError
   )
+  const { bots, avatars: groupHostBotsById } = useGroupHostBotAvatars(data?.group.hostId)
   const group = data?.group ?? found
   const fileContexts = useBotGroupFileContexts(bots, group, tabId)
   const roomContext = (group && fileContexts.get(group.id)) ?? null
@@ -340,6 +337,7 @@ export function BotGroupChat({
                             groupId={data.group.id}
                             threadId={threadId}
                             turn={turn}
+                            fallbackAvatar={groupHostBotsById.get(turn.botId)}
                             line={
                               message.fromItems && message.turns.length === 1 ? message : undefined
                             }
