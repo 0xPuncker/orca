@@ -5,7 +5,8 @@ import {
   getSystemCodexHomePath,
   resolveOrcaManagedCodexHomePath
 } from '../../codex/configuration/homes/codex-home-paths'
-import { isAbsolute, normalize } from 'node:path'
+import { isAbsolute, normalize, join, resolve } from 'node:path'
+import { lstat, realpath } from 'node:fs/promises'
 import type { UsageReadingAccount } from '../../../shared/agent-usage/rate-limits/rate-limit-types'
 import { normalizeRuntimePathForComparison } from '../../../shared/file-access/cross-platform-path'
 import { parseWslUncPath } from '../../../shared/file-access/wsl-paths'
@@ -131,4 +132,70 @@ export function providerLiveUsageAccounts(
     return matches.length === 1 ? resolve(provider, matches[0]![0]) : undefined
   }
   return resolve
+}
+
+type ClaudeFileWitness = {
+  dev: bigint
+  ino: bigint
+  size: bigint
+  mtimeNs: bigint
+  ctimeNs: bigint
+}
+const claudeFileWitnesses = new WeakMap<object, ClaudeFileWitness>()
+
+export async function readClaudeFileWitness(
+  home: string | null | undefined
+): Promise<ClaudeFileWitness | undefined> {
+  if (!home || process.platform === 'darwin' || !liveUsageHomeKey(home)) {
+    return undefined
+  }
+  try {
+    if (
+      normalizeRuntimePathForComparison(await realpath(home)) !==
+      normalizeRuntimePathForComparison(resolve(home))
+    ) {
+      return undefined
+    }
+    const info = await lstat(join(home, '.credentials.json'), { bigint: true })
+    if (!info.isFile() || info.isSymbolicLink() || info.ino === 0n || info.nlink !== 1n) {
+      return undefined
+    }
+    return {
+      dev: info.dev,
+      ino: info.ino,
+      size: info.size,
+      mtimeNs: info.mtimeNs,
+      ctimeNs: info.ctimeNs
+    }
+  } catch {
+    return undefined
+  }
+}
+
+export function sameClaudeFileWitness(
+  a: ClaudeFileWitness | undefined,
+  b: ClaudeFileWitness | undefined
+): boolean {
+  return (
+    !!a &&
+    !!b &&
+    a.dev === b.dev &&
+    a.ino === b.ino &&
+    a.size === b.size &&
+    a.mtimeNs === b.mtimeNs &&
+    a.ctimeNs === b.ctimeNs
+  )
+}
+
+export function rememberClaudeFileWitness(
+  target: object,
+  witness: ClaudeFileWitness | undefined
+): void {
+  if (witness) {
+    claudeFileWitnesses.set(target, witness)
+  }
+}
+
+export function claudeFileWitnessOf(target: object): ClaudeFileWitness | undefined {
+  return claudeFileWitnesses.get(target)
 }

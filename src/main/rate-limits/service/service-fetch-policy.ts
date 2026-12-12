@@ -4,7 +4,8 @@ import { RateLimitServiceLiveUsage } from './service-live-usage'
 import {
   hasKnownProvenanceChange,
   hasUsageWindows,
-  withoutResetWindows
+  withoutResetWindows,
+  withSignOutVerdict
 } from './service-result-policy'
 import {
   MIN_REFETCH_MS,
@@ -24,14 +25,15 @@ import {
 import { readUserClaudeConfigDir } from '../../claude-accounts/profiles/claude-profile-paths'
 import { getClaudeProfileRouter } from '../../claude-accounts/profiles/routing/claude-profile-installed-router'
 
-import type {
-  LiveUsageAccountResolver,
-  LiveUsageProvider
+import {
+  claudeFileWitnessOf,
+  rememberClaudeFileWitness,
+  type LiveUsageAccountResolver,
+  type LiveUsageProvider
 } from '../../providers/accounts/provider-live-usage-accounts'
 import { HOST_SYSTEM_DEFAULT_USAGE_IDS } from '../../../shared/agent-accounts/host-system-default-usage'
 import type { ClaudeStatusLineRateLimits } from '../../../shared/agent-usage/rate-limits/claude-statusline-rate-limits'
 import { keepLiveClaudeOnMissingOAuthScope, mergeFetchAlongsideLive } from './service-live-merge'
-import { withSignOutVerdict } from './service-result-policy'
 
 type LiveUsageAccount = NonNullable<ReturnType<LiveUsageAccountResolver>>
 
@@ -181,7 +183,7 @@ export abstract class RateLimitServiceFetchPolicy extends RateLimitServiceLiveUs
       current &&
       !hasKnownProvenanceChange(current, fresh) &&
       this.isLiveClaudeUsageFresh(current) &&
-      this.claudeQuota.current(current, this.lastClaudeAuthSnapshot?.configDir)
+      this.claudeQuota.current(current, this.lastClaudeAuthSnapshot?.configDir, fresh)
     ) {
       const retryAtMs = fresh.usageMetadata?.retryAtMs
       return retryAtMs
@@ -231,7 +233,7 @@ export abstract class RateLimitServiceFetchPolicy extends RateLimitServiceLiveUs
     const latest = slot ? this.claudeQuota.resolve.forAccount?.('claude', slot) : undefined
     const apply = (next: ProviderRateLimits, prior: ProviderRateLimits | null) =>
       this.applyInactiveClaudeStalePolicy(next, prior, latest, captured)
-    if (!current || current === before || !this.claudeQuota.matches(current, latest)) {
+    if (!current || current === before || !this.claudeQuota.matches(current, latest, fresh)) {
       return apply(fresh, before)
     }
     const liveAccount = current.usageMetadata?.readingAccount
@@ -253,20 +255,14 @@ export abstract class RateLimitServiceFetchPolicy extends RateLimitServiceLiveUs
     const live = withoutResetWindows(current, Date.now())
     // Native receipts only observe session/weekly. The shared merge distinguishes those changes
     // from inherited windows and retains fetched-only fields such as Fable and the plan.
-    return this.applyFetchAlongsideLive(
-      {
-        ...fresh,
-        fableWeekly: fresh.fableWeekly === undefined ? live.fableWeekly : fresh.fableWeekly,
-        planType: fresh.planType === undefined ? live.planType : fresh.planType,
-        usageMetadata: {
-          authProvenance: live.usageMetadata?.authProvenance,
-          ...fresh.usageMetadata
-        }
-      },
-      before,
-      live,
-      apply
-    )
+    const alongside = {
+      ...fresh,
+      fableWeekly: fresh.fableWeekly === undefined ? live.fableWeekly : fresh.fableWeekly,
+      planType: fresh.planType === undefined ? live.planType : fresh.planType,
+      usageMetadata: { authProvenance: live.usageMetadata?.authProvenance, ...fresh.usageMetadata }
+    }
+    rememberClaudeFileWitness(alongside, claudeFileWitnessOf(fresh))
+    return this.applyFetchAlongsideLive(alongside, before, live, apply)
   }
 
   protected applyFetchAlongsideLive(

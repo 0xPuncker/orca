@@ -1,4 +1,8 @@
-import { mkdtempSync, rmSync } from 'node:fs'
+import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from 'node:fs'
+import {
+  readClaudeFileWitness,
+  rememberClaudeFileWitness
+} from '../../providers/accounts/provider-live-usage-accounts'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
@@ -283,11 +287,21 @@ it.each(['session', 'weekly'] as const)(
         selectedOnHost: true,
         credentialRevision: revision
       }))
-      const report = service.bindClaudeRateLimits('/fixture', 'alice')
+      const home = join(dir, 'claude')
+      mkdirSync(home)
+      writeFileSync(join(home, '.credentials.json'), '{}')
+      const witness = await readClaudeFileWitness(home)
+      if (!witness) {
+        return
+      }
+      const report = service.bindClaudeRateLimits(home, 'alice')
       if (!report) {
         throw new Error('Expected launch binding')
       }
-      const release = bindClaudeQuotaCut('chat-1', 1, '/fixture', report)
+      const release = bindClaudeQuotaCut('chat-1', 1, home, (event) => {
+        rememberClaudeFileWitness(event, witness)
+        report(event)
+      })
       submit('user-1', 'client', 1, 'accepted', NOW - 5_000)
       const row = new ClaudeUsageLimits().assistant(
         {
@@ -353,6 +367,7 @@ it('reads legacy usage-limit facts without requiring evidence', () => {
       usageLimit: { window: 'weekly', resetsAt: NOW + HOUR }
     })
   )
-  expect(readCuts().usageLimitCut).toMatchObject({ window: 'weekly', resetsAt: NOW + HOUR })
+  expect(readCuts().usageLimitCut).toMatchObject({ resetsAt: NOW + HOUR })
+  expect(readCuts().usageLimitCut?.window).toBeUndefined()
   expect(readCuts().usageLimitCut?.evidence).toBeUndefined()
 })

@@ -1,6 +1,16 @@
-import { afterEach, expect, it, vi } from 'vitest'
+import { mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import {
+  readClaudeFileWitness,
+  rememberClaudeFileWitness
+} from '../../providers/accounts/provider-live-usage-accounts'
+import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { RateLimitService } from './rate-limit-service'
-import { readClaudeRateLimitEventWindows } from '../../claude/structured/lifecycle/claude-structured-acquisition-message'
+import {
+  guardClaudeQuotaReport,
+  readClaudeRateLimitEventWindows
+} from '../../claude/structured/lifecycle/claude-structured-acquisition-message'
 import type { ProviderRateLimits } from '../../../shared/agent-usage/rate-limits/rate-limit-types'
 
 class TestService extends RateLimitService {
@@ -11,15 +21,16 @@ class TestService extends RateLimitService {
       credentialRevision: revision()
     }))
     this.lastClaudeAuthSnapshot = {
-      configDir: '/fixture',
-      home: '/fixture',
+      configDir: fixtureHome,
+      home: fixtureHome,
       provenance: 'profile:alice',
       readingAccount: account
     }
-    this.claudeQuota.capture('/fixture')
+    this.claudeQuota.capture(fixtureHome)
   }
 
   verified(reading: ProviderRateLimits): ProviderRateLimits {
+    rememberClaudeFileWitness(reading, fileWitness)
     return this.applyStalePolicy(reading, null)
   }
 
@@ -28,17 +39,28 @@ class TestService extends RateLimitService {
   }
 }
 
+let fixtureHome = ''
+let fileWitness: Awaited<ReturnType<typeof readClaudeFileWitness>>
+beforeEach(() => {
+  fixtureHome = mkdtempSync(join(tmpdir(), 'orca-quota-witness-'))
+  writeFileSync(join(fixtureHome, '.credentials.json'), '{}')
+})
+
 const now = Date.parse('2026-06-02T12:00:00Z')
 const account = { accountId: 'alice', runtime: 'host' as const, wslDistro: null }
-const failure = (): ProviderRateLimits => ({
-  provider: 'claude',
-  session: null,
-  weekly: null,
-  updatedAt: now,
-  status: 'error',
-  error: '429',
-  usageMetadata: { failureKind: 'rate-limited', attemptedAccount: account }
-})
+const failure = (): ProviderRateLimits => {
+  const result: ProviderRateLimits = {
+    provider: 'claude',
+    session: null,
+    weekly: null,
+    updatedAt: now,
+    status: 'error',
+    error: '429',
+    usageMetadata: { failureKind: 'rate-limited', attemptedAccount: account }
+  }
+  rememberClaudeFileWitness(result, fileWitness)
+  return result
+}
 const previous = (): ProviderRateLimits => ({
   provider: 'claude',
   session: { usedPercent: 30, windowMinutes: 300, resetsAt: now + 3600000, resetDescription: null },
@@ -55,11 +77,16 @@ const previous = (): ProviderRateLimits => ({
   usageMetadata: { readingAccount: account }
 })
 
-afterEach(() => vi.useRealTimers())
+afterEach(() => {
+  vi.useRealTimers()
+  fileWitness = undefined
+  rmSync(fixtureHome, { recursive: true, force: true })
+})
 
-it('retains only the known exhausted window for the same account until reset', () => {
+it('retains only the known exhausted window for the same account until reset', async () => {
   vi.useFakeTimers()
   vi.setSystemTime(now)
+  fileWitness = await readClaudeFileWitness(fixtureHome)
   const service = new TestService()
   try {
     let revision = 1
@@ -177,14 +204,17 @@ it('routes native quota to its launch account and rejects a replaced credential'
       credentialRevision: revision,
       selectedOnHost: true
     }))
-    const report = service.bindClaudeRateLimits('/fixture', 'alice')
+    const report = service.bindClaudeRateLimits(fixtureHome, 'alice')
+    fileWitness = await readClaudeFileWitness(fixtureHome)
     const send = (reset: number) => {
       const windows = readClaudeRateLimitEventWindows({
         type: 'rate_limit_event',
         rate_limit_info: { status: 'rejected', rateLimitType: 'seven_day', resetsAt: reset / 1000 }
       })
       if (windows) {
-        report?.({ ...windows, configDir: '/fixture' })
+        const event = { ...windows, configDir: fixtureHome }
+        rememberClaudeFileWitness(event, fileWitness)
+        report?.(event)
       }
     }
     send(now + 86400000)
@@ -218,16 +248,20 @@ it('rejects late cuts after a newer reading or replaced launch credentials', asy
       credentialRevision: revision,
       selectedOnHost: true
     }))
-    const report = service.bindClaudeRateLimits('/fixture', 'alice')
+    const report = service.bindClaudeRateLimits(fixtureHome, 'alice')
     if (!report) {
       throw new Error('Expected bound report')
     }
     const { bindClaudeQuotaCut, reportClaudeQuotaCut } =
       await import('../../native-chat/agent-session-wire/observations/structured-agent-session-claude-quota')
-    const release = bindClaudeQuotaCut('late', 1, '/fixture', report)
+    fileWitness = await readClaudeFileWitness(fixtureHome)
+    const release = bindClaudeQuotaCut('late', 1, fixtureHome, (event) => {
+      rememberClaudeFileWitness(event, fileWitness)
+      report(event)
+    })
     vi.setSystemTime(now)
     report({
-      configDir: '/fixture',
+      configDir: fixtureHome,
       fiveHour: null,
       sevenDay: { used_percentage: 12, resets_at: (now + 86400000) / 1000 }
     })
@@ -289,4 +323,64 @@ it('does not infer or retain system-default exhaustion without a credential witn
   } finally {
     service.stop()
   }
+})
+
+it('rejects a replaced or missing file witness without reading its contents', async () => {
+  const { sameClaudeFileWitness } =
+    await import('../../providers/accounts/provider-live-usage-accounts')
+  const before = await readClaudeFileWitness(fixtureHome)
+  const unchanged = await readClaudeFileWitness(fixtureHome)
+  if (!before) {
+    expect(unchanged).toBeUndefined()
+    return
+  }
+  expect(sameClaudeFileWitness(before, unchanged)).toBe(true)
+  writeFileSync(join(fixtureHome, '.credentials.json'), '{"synthetic":true}')
+  expect(sameClaudeFileWitness(before, await readClaudeFileWitness(fixtureHome))).toBe(false)
+  rmSync(join(fixtureHome, '.credentials.json'))
+  expect(await readClaudeFileWitness(fixtureHome)).toBeUndefined()
+})
+
+it('guards native quota against a same-home replacement and a missing witness', async () => {
+  const received: object[] = []
+  const guard = await guardClaudeQuotaReport(fixtureHome, (event) => received.push(event))
+  const event = {
+    configDir: fixtureHome,
+    fiveHour: null,
+    sevenDay: {
+      used_percentage: 100,
+      resets_at: (now + 86400000) / 1000,
+      nativeQuotaExhausted: true
+    }
+  }
+  await guard.send(event)
+  if (!(await readClaudeFileWitness(fixtureHome))) {
+    expect(received).toHaveLength(0)
+    return
+  }
+  expect(received).toHaveLength(1)
+  writeFileSync(join(fixtureHome, '.credentials.json'), '{"synthetic":true}')
+  await guard.send({ ...event })
+  expect(received).toHaveLength(1)
+  guard.revoke()
+  await guard.send({ ...event })
+  expect(received).toHaveLength(1)
+  rmSync(join(fixtureHome, '.credentials.json'))
+  const unknown = await guardClaudeQuotaReport(fixtureHome, (next) => received.push(next))
+  await unknown.send({ ...event })
+  expect(received).toHaveLength(1)
+  await unknown.send({ ...event, fiveHour: { used_percentage: 23 }, sevenDay: null })
+  expect(received).toHaveLength(2)
+})
+
+it('does not trust a symlinked credential file', async () => {
+  if (process.platform === 'win32') {
+    return
+  }
+  const file = join(fixtureHome, '.credentials.json')
+  const target = join(fixtureHome, 'synthetic-target')
+  rmSync(file)
+  writeFileSync(target, '{}')
+  symlinkSync(target, file)
+  expect(await readClaudeFileWitness(fixtureHome)).toBeUndefined()
 })

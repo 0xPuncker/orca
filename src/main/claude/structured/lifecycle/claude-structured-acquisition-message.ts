@@ -1,7 +1,15 @@
+import {
+  readClaudeFileWitness,
+  rememberClaudeFileWitness,
+  sameClaudeFileWitness
+} from '../../../providers/accounts/provider-live-usage-accounts'
 import { bindClaudeQuotaCut } from '../../../native-chat/agent-session-wire/observations/structured-agent-session-claude-quota'
 import type { ClaudeStreamJsonConnectionHandlers } from '../../claude-stream-json-connection'
 import type { StructuredAgentSessionAcquireInput } from '../../../native-chat/agent-session-wire/providers/structured-agent-session-adapter'
-import type { ClaudeStatusLineWindow } from '../../../../shared/agent-usage/rate-limits/claude-statusline-rate-limits'
+import type {
+  ClaudeStatusLineRateLimits,
+  ClaudeStatusLineWindow
+} from '../../../../shared/agent-usage/rate-limits/claude-statusline-rate-limits'
 import { CLAUDE_AUTH_ENV_VARS } from '../../../claude-accounts/runtime-auth/environment'
 import { claudeRecord } from '../journal/claude-structured-item-translation'
 import type { ClaudeStructuredLaunch } from '../launch/claude-structured-launch-resolution'
@@ -82,11 +90,49 @@ export function acceptsClaudeAcquisitionMessage(
   return false
 }
 
-export function withClaudeAcquisitionUsage<T extends ClaudeStructuredLaunch>(
+export async function guardClaudeQuotaReport(
+  home: string,
+  report: (event: ClaudeStatusLineRateLimits) => void
+) {
+  const initialWitness = await readClaudeFileWitness(home)
+  let active = true
+  return {
+    revoke: () => {
+      active = false
+    },
+    send: async (event: ClaudeStatusLineRateLimits): Promise<void> => {
+      const inferred = event.fiveHour?.nativeQuotaExhausted || event.sevenDay?.nativeQuotaExhausted
+      if (!inferred) {
+        if (active) {
+          report(event)
+        }
+        return
+      }
+      const current = await readClaudeFileWitness(home)
+      if (!active) {
+        return
+      }
+      if (sameClaudeFileWitness(initialWitness, current)) {
+        rememberClaudeFileWitness(event, initialWitness)
+        report(event)
+        return
+      }
+      const fiveHour = event.fiveHour?.nativeQuotaExhausted ? null : event.fiveHour
+      const sevenDay = event.sevenDay?.nativeQuotaExhausted ? null : event.sevenDay
+      if (fiveHour || sevenDay) {
+        report({ ...event, fiveHour, sevenDay })
+      }
+    }
+  }
+}
+
+export async function withClaudeAcquisitionUsage<T extends ClaudeStructuredLaunch>(
   input: StructuredAgentSessionAcquireInput,
   bind: ClaudeStructuredSessionAdapterDeps['bindAccountRateLimits'],
   launch: T
-): T & { reportUsage?: (message: Record<string, unknown>) => void; revokeQuotaCut?: () => void } {
+): Promise<
+  T & { reportUsage?: (message: Record<string, unknown>) => void; revokeQuotaCut?: () => void }
+> {
   if (
     !bind ||
     input.launch?.location.executionHostId !== 'local' ||
@@ -104,12 +150,20 @@ export function withClaudeAcquisitionUsage<T extends ClaudeStructuredLaunch>(
   if (!report) {
     return launch
   }
-  const revokeQuotaCut = bindClaudeQuotaCut(
+  const guarded = await guardClaudeQuotaReport(recipe.home, report)
+  const guardedReport: typeof report = (event) => {
+    void guarded.send(event)
+  }
+  const unbindQuotaCut = bindClaudeQuotaCut(
     input.identity.sessionId,
     input.fence,
     recipe.home,
-    report
+    guardedReport
   )
+  const revokeQuotaCut = () => {
+    guarded.revoke()
+    unbindQuotaCut()
+  }
   return {
     ...launch,
     revokeQuotaCut,
@@ -117,7 +171,7 @@ export function withClaudeAcquisitionUsage<T extends ClaudeStructuredLaunch>(
       if (message.type === 'rate_limit_event' && isRootClaudeFrame(message)) {
         const windows = readClaudeRateLimitEventWindows(message)
         if (windows) {
-          report({
+          guardedReport({
             ...windows,
             configDir: recipe.home,
             paneKey: input.identity.sessionId,
@@ -131,7 +185,7 @@ export function withClaudeAcquisitionUsage<T extends ClaudeStructuredLaunch>(
 
 export function withoutKeptClaudeUsage<
   T extends Pick<ClaudeStreamJsonConnectionHandlers, 'onReattach'>
->(handlers: T, launch: ReturnType<typeof withClaudeAcquisitionUsage> | null): T {
+>(handlers: T, launch: Awaited<ReturnType<typeof withClaudeAcquisitionUsage>> | null): T {
   return {
     ...handlers,
     onReattach() {

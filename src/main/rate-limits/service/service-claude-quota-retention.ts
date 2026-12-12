@@ -1,6 +1,8 @@
-import type {
-  LiveUsageAccountResolver,
-  LiveUsageAccount
+import {
+  claudeFileWitnessOf,
+  sameClaudeFileWitness,
+  type LiveUsageAccountResolver,
+  type LiveUsageAccount
 } from '../../providers/accounts/provider-live-usage-accounts'
 import { isSameUsageSlot } from '../../../shared/agent-usage/rate-limits/account-usage-observations'
 import type {
@@ -40,6 +42,7 @@ export function retainClaudeQuotaOnRateLimit(
 type ClaudeQuotaWitness = {
   account: UsageReadingAccount
   credentialRevision: string | number
+  file: ReturnType<typeof claudeFileWitnessOf>
 }
 
 const windowWitnesses = new WeakMap<RateLimitWindow, ClaudeQuotaWitness>()
@@ -48,7 +51,7 @@ export function rememberClaudeQuotaWindow(
   window: RateLimitWindow | null,
   witness: ClaudeQuotaWitness
 ): void {
-  if (window && witness.account.accountId !== null) {
+  if (window && witness.file && witness.account.accountId !== null) {
     windowWitnesses.set(window, witness)
   }
 }
@@ -61,6 +64,7 @@ export function claudeQuotaWindowMatches(
   return (
     !!known &&
     known.credentialRevision === witness.credentialRevision &&
+    sameClaudeFileWitness(known.file, witness.file) &&
     isSameUsageSlot(known.account, witness.account)
   )
 }
@@ -75,24 +79,45 @@ export class ClaudeQuotaContinuity {
 
   remember(
     window: RateLimitWindow | null,
-    slot: NonNullable<ReturnType<LiveUsageAccountResolver>>
+    slot: NonNullable<ReturnType<LiveUsageAccountResolver>>,
+    source: object
   ): void {
-    rememberClaudeQuotaWindow(window, slot)
+    rememberClaudeQuotaWindow(window, { ...slot, file: claudeFileWitnessOf(source) })
   }
 
-  current(reading: ProviderRateLimits, home: string | null | undefined): boolean {
+  current(reading: ProviderRateLimits, home: string | null | undefined, source: object): boolean {
     const slot = home ? this.resolve('claude', home) : undefined
-    return this.matches(reading, slot)
+    return this.matches(reading, slot, source)
   }
 
-  matches(reading: ProviderRateLimits, slot: LiveUsageAccount | undefined): boolean {
+  matches(
+    reading: ProviderRateLimits,
+    slot: LiveUsageAccount | undefined,
+    source: object
+  ): boolean {
+    if (
+      !reading.session?.nativeQuotaExhausted &&
+      !reading.session?.oauthQuotaExhausted &&
+      !reading.weekly?.nativeQuotaExhausted &&
+      !reading.weekly?.oauthQuotaExhausted
+    ) {
+      return true
+    }
+    if (
+      !slot ||
+      slot.account.accountId === null ||
+      !isSameUsageSlot(slot.account, reading.usageMetadata?.readingAccount)
+    ) {
+      return false
+    }
+    const witness = { ...slot, file: claudeFileWitnessOf(source) }
     return (
-      !!slot &&
-      slot.account.accountId !== null &&
-      Boolean(reading.session || reading.weekly) &&
-      isSameUsageSlot(slot.account, reading.usageMetadata?.readingAccount) &&
-      (!reading.session || claudeQuotaWindowMatches(reading.session, slot)) &&
-      (!reading.weekly || claudeQuotaWindowMatches(reading.weekly, slot))
+      (!reading.session ||
+        (!reading.session.nativeQuotaExhausted && !reading.session.oauthQuotaExhausted) ||
+        claudeQuotaWindowMatches(reading.session, witness)) &&
+      (!reading.weekly ||
+        (!reading.weekly.nativeQuotaExhausted && !reading.weekly.oauthQuotaExhausted) ||
+        claudeQuotaWindowMatches(reading.weekly, witness))
     )
   }
 
@@ -119,21 +144,33 @@ export class ClaudeQuotaContinuity {
       isSameUsageSlot(slot.account, fetchWitness.account) &&
       isSameUsageSlot(slot.account, fresh.usageMetadata?.readingAccount)
     ) {
-      this.remember(fresh.session, slot)
-      this.remember(fresh.weekly, slot)
+      this.remember(fresh.session, slot, fresh)
+      this.remember(fresh.weekly, slot, fresh)
     }
     if (fresh.usageMetadata?.failureKind !== 'rate-limited' || !previous) {
       return previous
     }
-    if (
-      !slot ||
-      slot.account.accountId === null ||
-      !isSameUsageSlot(slot.account, fresh.usageMetadata?.attemptedAccount)
-    ) {
-      return null
+    const witness = slot ? { ...slot, file: claudeFileWitnessOf(fresh) } : undefined
+    const retain = (window: RateLimitWindow | null): RateLimitWindow | null => {
+      if (!window || (!window.nativeQuotaExhausted && !window.oauthQuotaExhausted)) {
+        return window
+      }
+      if (
+        witness &&
+        witness.account.accountId !== null &&
+        isSameUsageSlot(witness.account, fresh.usageMetadata?.attemptedAccount) &&
+        claudeQuotaWindowMatches(window, witness)
+      ) {
+        return window
+      }
+      if (window.nativeQuotaExhausted) {
+        return null
+      }
+      const { oauthQuotaExhausted: _unverified, ...ordinary } = window
+      return ordinary
     }
-    const session = claudeQuotaWindowMatches(previous.session, slot) ? previous.session : null
-    const weekly = claudeQuotaWindowMatches(previous.weekly, slot) ? previous.weekly : null
+    const session = retain(previous.session)
+    const weekly = retain(previous.weekly)
     if ((session || weekly) && session === previous.session && weekly === previous.weekly) {
       return previous
     }

@@ -20,6 +20,7 @@ import { isSameUsageSlot } from '../../../shared/agent-usage/rate-limits/account
 import { providerDisabledUsageSnapshot } from './disabled-usage-snapshot'
 import {
   liveUsageHomeKey,
+  claudeFileWitnessOf,
   type LiveUsageAccountResolver,
   type LiveUsageProvider
 } from '../../providers/accounts/provider-live-usage-accounts'
@@ -70,7 +71,7 @@ export abstract class RateLimitServiceLiveUsage extends RateLimitServiceFetchTar
       )
         ? cached
         : null
-    if (slot && previous && !this.claudeQuota.current(previous, event.configDir)) {
+    if (slot && previous && !this.claudeQuota.current(previous, event.configDir, event)) {
       previous = null
     }
     const now = Date.now()
@@ -124,6 +125,9 @@ export abstract class RateLimitServiceLiveUsage extends RateLimitServiceFetchTar
         : incoming
     }
     const mapWindow = (window: typeof event.fiveHour, minutes: number): RateLimitWindow | null => {
+      if (window?.nativeQuotaExhausted && !claudeFileWitnessOf(event)) {
+        return null
+      }
       const mapped = mapClaudeUsageWindow(window ?? undefined, minutes)
       return mapped && window?.nativeQuotaExhausted
         ? { ...mapped, nativeQuotaExhausted: true }
@@ -135,10 +139,10 @@ export abstract class RateLimitServiceLiveUsage extends RateLimitServiceFetchTar
     const freshWeekly = keepIfNewer('weekly', incomingWeekly, previous?.weekly)
     if (slot) {
       if (freshSession && freshSession === incomingSession) {
-        this.claudeQuota.remember(freshSession, slot)
+        this.claudeQuota.remember(freshSession, slot, event)
       }
       if (freshWeekly && freshWeekly === incomingWeekly) {
-        this.claudeQuota.remember(freshWeekly, slot)
+        this.claudeQuota.remember(freshWeekly, slot, event)
       }
     }
     if (reporterKey !== null) {

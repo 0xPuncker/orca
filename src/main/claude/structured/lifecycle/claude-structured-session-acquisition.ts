@@ -53,7 +53,7 @@ export async function acquireClaudeSession({
   let liveSession: sessionState.ClaudeSession | null = null
   let firstRootInit: sessionState.ClaudeSession['firstRootInit']
   let observedLeafUuid: string | null = null,
-    launched: ReturnType<typeof withClaudeAcquisitionUsage> | null = null
+    launched: Awaited<ReturnType<typeof withClaudeAcquisitionUsage>> | null = null
   // Preserve the CLI diagnostic when SDK cleanup reports a generic error.
   let childEnded: Error | null = null
   const initProof = proof.createClaudeInitProof()
@@ -131,7 +131,6 @@ export async function acquireClaudeSession({
     // Use host time for turn endpoints; provider timestamps may use a different clock.
     const observedAt =
       startsTurn || message.type === 'result' ? { observedAt: deps.now?.() ?? Date.now() } : {}
-    const requestedAt = turnOrigin?.requestedAt
     const sendFacts = claudeFrameSendFacts(liveSession, message, startsTurn)
     replay.withClaudeReplaySettlements(
       liveSession,
@@ -155,7 +154,7 @@ export async function acquireClaudeSession({
             sessionId,
             message,
             ...(startsTurn ? { startsTurn: true } : {}),
-            ...(requestedAt === null || requestedAt === undefined ? {} : { requestedAt }),
+            ...(turnOrigin?.requestedAt == null ? {} : { requestedAt: turnOrigin.requestedAt }),
             ...(turnOrigin?.clientMessageId ? { clientMessageId: turnOrigin.clientMessageId } : {}),
             ...sendFacts,
             ...observedAt
@@ -180,7 +179,8 @@ export async function acquireClaudeSession({
       previous,
       attempt
     })
-    launched = withClaudeAcquisitionUsage(input, deps.bindAccountRateLimits, launch)
+    launched = await withClaudeAcquisitionUsage(input, deps.bindAccountRateLimits, launch)
+    acquisitions.assertCurrent(sessionId, attempt)
     const permissions = claudeLaunchPermissions({ sessionId, prompts, emit }, launch, () =>
       liveSession ? claudeBypassRefused(liveSession) : false
     )

@@ -1,3 +1,8 @@
+import {
+  readClaudeFileWitness,
+  rememberClaudeFileWitness,
+  sameClaudeFileWitness
+} from '../../../providers/accounts/provider-live-usage-accounts'
 import { createHash } from 'node:crypto'
 import type {
   ProviderRateLimits,
@@ -29,11 +34,21 @@ import { claudeUsesNonSubscriptionAuth } from './claude-non-subscription-auth'
 export async function fetchActiveClaudeRateLimits(
   options?: ClaudeRateLimitFetchOptions
 ): Promise<ProviderRateLimits> {
-  // Name the login a reading came from so its plan and errors never follow another account's.
-  return withUsageReadingAccount(
+  const home =
+    options?.authPreparation?.runtime === 'wsl' ? undefined : options?.authPreparation?.configDir
+  const before = await readClaudeFileWitness(home)
+  const result = withUsageReadingAccount(
     await readActiveClaudeRateLimits(options),
     options?.authPreparation?.readingAccount
   )
+  const after = await readClaudeFileWitness(home)
+  if (
+    result.usageMetadata?.credentialSource === 'credentials-file' &&
+    sameClaudeFileWitness(before, after)
+  ) {
+    rememberClaudeFileWitness(result, before)
+  }
+  return result
 }
 
 async function readActiveClaudeRateLimits(
