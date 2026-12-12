@@ -265,5 +265,149 @@ describe('BotController', () => {
       )
       expect((await bots.setAvatarImage(bot.id, squarePng(512, 1), 1)).avatarRevision).toBe(2)
     })
+
+    it('reads avatar.png from the bound folder workspace when botsRoot differs and reconciles upload avatars from bot.json', async () => {
+      const bot = await bots.create({ name: 'Boss' })
+      const bytes = squarePng(512, 9)
+      const saved = await bots.setAvatarImage(bot.id, bytes)
+
+      // Revisioned bot.json written by another profile sharing ~/.orca/bots.
+      store.saveBot({
+        ...bot,
+        avatar: null,
+        avatarRevision: undefined,
+        avatarRevisionEpoch: undefined
+      })
+      expect(await bots.readAvatarImage(bot.id)).toEqual(Buffer.from(bytes))
+      await bots.reconcileHomePictures()
+      expect(bots.list().find((entry) => entry.id === bot.id)?.avatar).toBe(saved.avatar)
+
+      // Revisionless legacy bot.json with upload:<hash> when store has no avatar yet.
+      const realFolder = join(botsRoot(), bot.folder)
+      const manifest = JSON.parse(readFileSync(join(realFolder, 'bot.json'), 'utf8'))
+      delete manifest.avatarRevision
+      delete manifest.avatarRevisionEpoch
+      writeFileSync(join(realFolder, 'bot.json'), JSON.stringify(manifest, null, 2))
+      store.saveBot({
+        ...bot,
+        avatar: null,
+        avatarRevision: undefined,
+        avatarRevisionEpoch: undefined
+      })
+      expect(await bots.readAvatarImage(bot.id)).toEqual(Buffer.from(bytes))
+      await bots.reconcileHomePictures()
+      expect(bots.list().find((entry) => entry.id === bot.id)?.avatar).toBe(saved.avatar)
+
+      // Bound local folderWorkspace fallback when botsRoot differs from the real folder path.
+      const emptyRoot = mkdtempSync(join(tmpdir(), 'orca-empty-bots-root-'))
+      try {
+        const isolatedBots = new BotController({
+          getStore: () => store,
+          notifyBotsWritten: vi.fn(),
+          createFolderWorkspace: vi.fn(),
+          deleteFolderWorkspace: vi.fn(async () => undefined),
+          deleteBotAutomations: vi.fn(async () => undefined),
+          botsRoot: () => emptyRoot,
+          slackIconsRoot: () => join(emptyRoot, 'slack-icons'),
+          filesystem: localBotHomeFilesystem
+        })
+        store.updateFolderWorkspace(bot.folderWorkspaceId, { folderPath: realFolder })
+        expect(await isolatedBots.readAvatarImage(bot.id)).toEqual(Buffer.from(bytes))
+
+        const sharedBots = new BotController({
+          getStore: () => store,
+          notifyBotsWritten: vi.fn(),
+          createFolderWorkspace: vi.fn(),
+          deleteFolderWorkspace: vi.fn(async () => undefined),
+          deleteBotAutomations: vi.fn(async () => undefined),
+          botsRoot: () => emptyRoot,
+          sharedAvatarBotsRoot: () => botsRoot(),
+          slackIconsRoot: () => join(emptyRoot, 'slack-icons'),
+          filesystem: localBotHomeFilesystem
+        })
+        store.updateFolderWorkspace(bot.folderWorkspaceId, {
+          folderPath: join(emptyRoot, bot.folder)
+        })
+        store.saveBot({
+          ...bot,
+          avatar: null,
+          avatarRevision: undefined,
+          avatarRevisionEpoch: undefined
+        })
+        await sharedBots.reconcileHomePictures()
+        expect(sharedBots.list().find((entry) => entry.id === bot.id)?.avatar).toBe(saved.avatar)
+        expect(await sharedBots.readAvatarImage(bot.id)).toEqual(Buffer.from(bytes))
+      } finally {
+        rmSync(emptyRoot, { recursive: true, force: true })
+      }
+    })
+
+    it('only reads matching image bytes from a manifest owned by the bot', async () => {
+      const bot = await bots.create({ name: 'Boss' })
+      const bytes = squarePng(512, 9)
+      const saved = await bots.setAvatarImage(bot.id, bytes)
+      const primary = join(botsRoot(), bot.folder)
+      const other = mkdtempSync(join(tmpdir(), 'orca-other-bot-home-'))
+      try {
+        const manifest = JSON.parse(readFileSync(join(primary, 'bot.json'), 'utf8'))
+        writeFileSync(join(other, 'bot.json'), JSON.stringify(manifest))
+        writeFileSync(join(other, BOT_AVATAR_FILE), bytes)
+        store.updateFolderWorkspace(bot.folderWorkspaceId, { folderPath: other })
+        writeFileSync(join(primary, BOT_AVATAR_FILE), squarePng(512, 8))
+        expect(await bots.readAvatarImage(bot.id)).toEqual(Buffer.from(bytes))
+
+        writeFileSync(join(other, 'bot.json'), JSON.stringify({ ...manifest, id: 'another-bot' }))
+        expect(await bots.readAvatarImage(bot.id)).toBeNull()
+        writeFileSync(
+          join(other, 'bot.json'),
+          JSON.stringify({ ...manifest, avatar: 'upload:wrong' })
+        )
+        expect(await bots.readAvatarImage(bot.id)).toBeNull()
+
+        delete manifest.avatarRevision
+        delete manifest.avatarRevisionEpoch
+        writeFileSync(join(primary, 'bot.json'), JSON.stringify({ ...manifest, id: 'another-bot' }))
+        writeFileSync(join(other, 'bot.json'), JSON.stringify(manifest))
+        store.saveBot({
+          ...bot,
+          avatar: null,
+          avatarRevision: undefined,
+          avatarRevisionEpoch: undefined
+        })
+        expect(await bots.readAvatarImage(bot.id)).toEqual(Buffer.from(bytes))
+        expect(saved.avatar).toBe(manifest.avatar)
+      } finally {
+        rmSync(other, { recursive: true, force: true })
+      }
+    })
+
+    it('continues listing bots when an avatar disappears or cannot be read', async () => {
+      const bot = await bots.create({ name: 'Boss' })
+      await bots.setAvatarImage(bot.id, squarePng(512))
+      const manifestPath = join(botsRoot(), bot.folder, 'bot.json')
+      const manifest = JSON.parse(readFileSync(manifestPath, 'utf8'))
+      delete manifest.avatarRevision
+      delete manifest.avatarRevisionEpoch
+      writeFileSync(manifestPath, JSON.stringify(manifest))
+      store.saveBot({
+        ...bot,
+        avatar: null,
+        avatarRevision: undefined,
+        avatarRevisionEpoch: undefined
+      })
+      const read = vi
+        .spyOn(localBotHomeFilesystem, 'readBytes')
+        .mockRejectedValue(new Error('unreadable'))
+      try {
+        await expect(bots.reconcileHomePictures()).resolves.toBeUndefined()
+        expect(bots.list().some((entry) => entry.id === bot.id)).toBe(true)
+        await expect(bots.readAvatarImage(bot.id)).resolves.toBeNull()
+      } finally {
+        read.mockRestore()
+      }
+      rmSync(join(botsRoot(), bot.folder, BOT_AVATAR_FILE))
+      await expect(bots.reconcileHomePictures()).resolves.toBeUndefined()
+      await expect(bots.readAvatarImage(bot.id)).resolves.toBeNull()
+    })
   })
 })
