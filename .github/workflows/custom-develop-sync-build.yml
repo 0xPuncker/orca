@@ -1,0 +1,222 @@
+name: Develop sync and macOS build
+# Fork-only: rebase `develop` onto upstream main, build an unsigned macOS arm64 app
+# that installs beside the official one (ORCA_CUSTOM_BUILD=1), publish it as a release.
+on:
+  # Schedule and manual dispatch fire only once this file is on the default branch;
+  # until then a push to develop runs it.
+  push:
+    branches: [develop]
+  schedule:
+    - cron: '17 6 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: develop-sync-build
+  # A newer push supersedes an older push build; scheduled and manual runs finish.
+  cancel-in-progress: ${{ github.event_name == 'push' }}
+
+env:
+  UPSTREAM_URL: https://github.com/stablyai/orca.git
+  BRANCH: develop
+
+jobs:
+  sync:
+    if: github.repository == '0xPuncker/orca'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    outputs:
+      sha: ${{ steps.rebase.outputs.sha }}
+      short: ${{ steps.rebase.outputs.short }}
+      upstream_version: ${{ steps.rebase.outputs.upstream_version }}
+    steps:
+      - name: Checkout develop
+        uses: actions/checkout@v6
+        with:
+          ref: ${{ env.BRANCH }}
+          fetch-depth: 0
+
+      - name: Rebase onto upstream main
+        id: rebase
+        shell: bash
+        run: |
+          set -euo pipefail
+          git remote add upstream "$UPSTREAM_URL"
+          git fetch --no-tags upstream main
+          before="$(git rev-parse HEAD)"
+          if git merge-base --is-ancestor upstream/main HEAD; then
+            echo "develop already contains upstream/main; nothing to rebase."
+          else
+            git config user.name 'github-actions[bot]'
+            git config user.email '41898299+github-actions[bot]@users.noreply.github.com'
+            # Never auto-resolve: a conflict needs a human rebase of the custom commits.
+            if ! git rebase upstream/main; then
+              git diff --name-only --diff-filter=U | sed 's/^/::error::Rebase conflict in /'
+              git rebase --abort
+              echo "::error::develop no longer rebases cleanly onto upstream main; rebase it by hand."
+              exit 1
+            fi
+            # GITHUB_TOKEN cannot push commits that change .github/workflows; such pushes fail here.
+            git push --force-with-lease="$BRANCH:$before" origin "HEAD:$BRANCH"
+          fi
+          echo "Custom commits on top of upstream main:"
+          git log --oneline upstream/main..HEAD
+          {
+            echo "sha=$(git rev-parse HEAD)"
+            echo "short=$(git rev-parse --short=7 HEAD)"
+            echo "upstream_version=$(git show upstream/main:package.json | node -p 'JSON.parse(require("fs").readFileSync(0, "utf8")).version')"
+          } >>"$GITHUB_OUTPUT"
+
+  build-mac:
+    needs: sync
+    runs-on: macos-15
+    timeout-minutes: 90
+    permissions:
+      contents: read
+    env:
+      ORCA_BACKGROUND_LAUNCH: '1'
+      ORCA_CUSTOM_BUILD: '1'
+      NODE_OPTIONS: --max-old-space-size=4096
+    outputs:
+      asset: ${{ steps.zip.outputs.asset }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v6
+        with:
+          ref: ${{ needs.sync.outputs.sha }}
+          persist-credentials: false
+
+      - name: Setup pnpm
+        uses: pnpm/setup@703c52620218391530e48b9e8870d5c0082e1b9b # v2
+        with:
+          install: false
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v6
+        with:
+          node-version-file: package.json
+          package-manager-cache: false
+
+      - name: Locate the pinned Node runtime cache
+        shell: bash
+        run: echo "ORCA_NODE_RUNTIME_CACHE_DIR=$HOME/Library/Caches/orca-node-runtime" >>"$GITHUB_ENV"
+
+      - name: Cache the pinned Node runtime
+        uses: actions/cache@v5
+        with:
+          path: ~/Library/Caches/orca-node-runtime
+          key: orca-node-runtime-mac-arm64-${{ hashFiles('src/shared/node-runtime/node-runtime-pin.ts') }}
+
+      - name: Resolve electron-builder download versions
+        id: eb-versions
+        shell: bash
+        run: node -p "const d = require('./package.json').devDependencies; 'versions=electron' + d.electron + '-builder' + d['electron-builder']" >> "$GITHUB_OUTPUT"
+
+      - name: Cache electron-builder downloads
+        uses: actions/cache@v5
+        with:
+          path: |
+            ~/Library/Caches/electron
+            ~/Library/Caches/electron-builder
+          key: electron-builder-mac-arm64-${{ steps.eb-versions.outputs.versions }}
+          restore-keys: |
+            electron-builder-mac-arm64-
+
+      - name: Prune stale Electron downloads
+        run: node config/scripts/electron-installation/prune-electron-download-cache.mjs
+
+      - name: Install dependencies
+        uses: nick-fields/retry@ad984534de44a9489a53aefd81eb77f87c70dc60 # v4
+        with:
+          timeout_minutes: 10
+          max_attempts: 3
+          retry_wait_seconds: 30
+          command: pnpm install --frozen-lockfile --cpu=current,arm64
+
+      - uses: ./.github/actions/install-mobile-dependencies
+
+      - name: Build app
+        run: pnpm run build:release
+
+      # Unsigned path: no Developer ID, no notarization; helpers get ad-hoc signatures in afterPack.
+      - name: Package the macOS arm64 app
+        env:
+          CSC_IDENTITY_AUTO_DISCOVERY: 'false'
+          ORCA_REUSE_PREPARED_NATIVE_RUNTIME: '1'
+          UPSTREAM_VERSION: ${{ needs.sync.outputs.upstream_version }}
+          SHORT_SHA: ${{ needs.sync.outputs.short }}
+        run: |
+          set -euo pipefail
+          node config/scripts/orcad-distribution/prebuilds/pinned-node-downloads.mjs darwin-arm64
+          node config/scripts/native-build/node-addons/ensure-native-runtime.mjs --runtime=electron
+          ORCA_LOCAL_BUILD_VERSION="$UPSTREAM_VERSION-develop.g$SHORT_SHA" \
+            pnpm exec electron-builder --config config/electron-builder.config.cjs --mac dir --arm64 --publish never
+
+      # Apple Silicon refuses to launch a bundle whose seal no longer matches; seal it ad hoc.
+      - name: Ad-hoc sign and zip
+        id: zip
+        shell: bash
+        env:
+          UPSTREAM_VERSION: ${{ needs.sync.outputs.upstream_version }}
+          SHORT_SHA: ${{ needs.sync.outputs.short }}
+        run: |
+          set -euo pipefail
+          app="dist/mac-arm64/Orca Dev.app"
+          test -d "$app"
+          codesign --force --deep --sign - "$app"
+          codesign --verify --deep --strict "$app"
+          /usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' -c 'Print :CFBundleName' -c 'Print :CFBundleShortVersionString' "$app/Contents/Info.plist"
+          if /usr/libexec/PlistBuddy -c 'Print :CFBundleURLTypes' "$app/Contents/Info.plist" >/dev/null 2>&1; then
+            echo "::error::Custom build must not claim URL schemes."
+            exit 1
+          fi
+          asset="Orca-Dev-$UPSTREAM_VERSION-$SHORT_SHA-arm64.zip"
+          ditto -c -k --sequesterRsrc --keepParent "$app" "dist/$asset"
+          ls -l "dist/$asset"
+          echo "asset=$asset" >>"$GITHUB_OUTPUT"
+
+      - name: Upload app
+        uses: actions/upload-artifact@v7
+        with:
+          name: orca-dev-mac-arm64
+          path: dist/${{ steps.zip.outputs.asset }}
+          compression-level: 0
+          if-no-files-found: error
+          retention-days: 7
+
+  release:
+    needs: [sync, build-mac]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - name: Download app
+        uses: actions/download-artifact@v8
+        with:
+          name: orca-dev-mac-arm64
+          path: dist
+
+      - name: Publish release
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: develop-${{ needs.sync.outputs.upstream_version }}-${{ needs.sync.outputs.short }}
+          SHA: ${{ needs.sync.outputs.sha }}
+          ASSET: dist/${{ needs.build-mac.outputs.asset }}
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+        run: |
+          set -euo pipefail
+          if gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            gh release upload "$TAG" "$ASSET" --repo "$GITHUB_REPOSITORY" --clobber
+          else
+            notes="Unsigned macOS arm64 build of \`develop\` at $SHA (the tag itself sits on the default branch). Installs as \"Orca Dev\" beside Orca, with its own profile and no auto-update. First launch: \`xattr -dr com.apple.quarantine \"/Applications/Orca Dev.app\"\`."
+            # GITHUB_TOKEN may not tag a commit whose diff from the default branch touches workflows,
+            # so the tag sits on the default branch; the notes name the commit that was built.
+            gh release create "$TAG" "$ASSET" --repo "$GITHUB_REPOSITORY" --target "$DEFAULT_BRANCH" \
+              --title "$TAG" --notes "$notes" --prerelease --latest=false
+          fi
