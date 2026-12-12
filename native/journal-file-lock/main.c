@@ -91,7 +91,8 @@ static int remove_companion(const wchar_t *main, const wchar_t *suffix) {
 }
 
 int wmain(int argc, wchar_t **argv) {
-  if (argc > 1 && wcscmp(argv[1], L"--guarded-rename") == 0) return fail("lock", "unsupported", 4);
+  if (argc > 1 && (wcscmp(argv[1], L"--guarded-rename") == 0 ||
+                   wcscmp(argv[1], L"--guarded-invalidate") == 0)) return fail("lock", "unsupported", 4);
   if (argc == 4 && wcscmp(argv[1], L"--rename-no-replace") == 0) {
     if (MoveFileW(argv[2], argv[3])) return 0;
     DWORD error = GetLastError();
@@ -241,7 +242,10 @@ static int sync_directory(const char *main) {
 
 /* This process owns the lock until the syscall and directory sync complete. */
 static int guarded_rename(int argc, char **argv) {
-  if (argc != 9 || strlen(argv[4]) != 64) return 2;
+  int invalidating = strcmp(argv[1], "--guarded-invalidate") == 0;
+  if (argc != 10 || strlen(argv[4]) != 64 ||
+      (strcmp(argv[9], "forward") != 0 && strcmp(argv[9], "rollback") != 0)) return 2;
+  if (strchr(argv[5], '\n') || strchr(argv[6], '\n')) return 2;
   for (const char *p = argv[4]; *p; p++) {
     if (!((*p >= '0' && *p <= '9') || (*p >= 'a' && *p <= 'f'))) return 2;
   }
@@ -252,6 +256,14 @@ static int guarded_rename(int argc, char **argv) {
   if (!*argv[7] || *end) return 2;
   unsigned long long inode = strtoull(argv[8], &end, 10);
   if (!*argv[8] || *end || !inode) return 2;
+  char lock_parent[PATH_MAX], marker_parent[PATH_MAX], lock_real[PATH_MAX], marker_real[PATH_MAX];
+  if (snprintf(lock_parent, sizeof lock_parent, "%s", argv[2]) >= (int)sizeof lock_parent ||
+      snprintf(marker_parent, sizeof marker_parent, "%s", argv[3]) >= (int)sizeof marker_parent ||
+      !realpath(dirname(lock_parent), lock_real) || !realpath(dirname(marker_parent), marker_real) ||
+      strcmp(lock_real, marker_real) != 0) return fail("identity", "changed", 4);
+  struct stat parent;
+  if (lstat(lock_real, &parent) || !S_ISDIR(parent.st_mode) || parent.st_uid != geteuid() ||
+      (parent.st_mode & 077)) return fail("identity", "changed", 4);
   int fd = open(argv[2], O_RDWR | O_CLOEXEC | O_NOFOLLOW);
   if (fd < 0) return fail_errno("open", errno, 3);
   struct stat info, named, source;
@@ -278,25 +290,57 @@ static int guarded_rename(int argc, char **argv) {
   puts("locked"); fflush(stdout);
   char line[16];
   if (!fgets(line, sizeof line, stdin) || strcmp(line, "commit\n") != 0) {
-    close(fd); return 0;
+    close(fd); return fail("commit", "missing", 8);
   }
   int marker = open(argv[3], O_RDONLY | O_CLOEXEC | O_NOFOLLOW);
-  char token[65];
+  char token[2 * PATH_MAX + 256], expected[2 * PATH_MAX + 256];
+  int expected_len = snprintf(expected, sizeof expected, "%s\n%s\n%s\n%s\n%s\n%s\n",
+                              argv[4], argv[5], argv[6], argv[7], argv[8], argv[9]);
+  if (expected_len < 0 || (size_t)expected_len >= sizeof expected) { close(fd); return 2; }
   struct stat marker_info, marker_named;
   if (marker < 0 || fstat(marker, &marker_info) || lstat(argv[3], &marker_named) ||
       !S_ISREG(marker_info.st_mode) || marker_info.st_nlink != 1 || marker_info.st_uid != geteuid() ||
       (marker_info.st_mode & 077) || marker_info.st_dev != marker_named.st_dev ||
       marker_info.st_ino != marker_named.st_ino ||
       (marker_info.st_dev == info.st_dev && marker_info.st_ino == info.st_ino) ||
-      marker_info.st_size != 64 ||
-      read(marker, token, sizeof token) != 64 || memcmp(token, argv[4], 64) != 0 ||
-      lstat(argv[2], &named) || named.st_dev != info.st_dev || named.st_ino != info.st_ino ||
-      named.st_nlink != 1 || lstat(argv[5], &source) || !S_ISDIR(source.st_mode) ||
-      (unsigned long long)source.st_dev != device || (unsigned long long)source.st_ino != inode) {
+      marker_info.st_size < 0 || (size_t)marker_info.st_size >= sizeof token) {
     if (marker >= 0) close(marker);
     close(fd); return fail("identity", "changed", 4);
   }
+  ssize_t length = read(marker, token, sizeof token);
   close(marker);
+  if (lstat(argv[2], &named) || named.st_dev != info.st_dev || named.st_ino != info.st_ino ||
+      named.st_nlink != 1) { close(fd); return fail("identity", "changed", 4); }
+  if (invalidating && marker_info.st_size == 8 && length == 8 && memcmp(token, "invalid\n", 8) == 0) {
+    if (puts("invalidated") == EOF || fflush(stdout) == EOF) { close(fd); return 8; }
+    return close(fd) == 0 ? 0 : 5;
+  }
+  if (length != expected_len || marker_info.st_size != expected_len ||
+      memcmp(token, expected, (size_t)expected_len) != 0 ||
+      lstat(argv[2], &named) || named.st_dev != info.st_dev || named.st_ino != info.st_ino ||
+      named.st_nlink != 1) {
+    close(fd); return fail("identity", "changed", 4);
+  }
+  if (invalidating) {
+    char temporary[PATH_MAX];
+    if (snprintf(temporary, sizeof temporary, "%s.invalidate.%ld", argv[3], (long)getpid()) >=
+        (int)sizeof temporary || sync_directory(argv[3])) { close(fd); return 8; }
+    int staged = open(temporary, O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC | O_NOFOLLOW, 0600);
+    if (staged < 0) { int error = errno; close(fd); return fail_errno("open", error, 8); }
+    int written = write(staged, "invalid\n", 8) == 8 && fsync(staged) == 0;
+    int staged_close = close(staged);
+    if (!written || staged_close || lstat(argv[3], &marker_named) ||
+        marker_info.st_dev != marker_named.st_dev || marker_info.st_ino != marker_named.st_ino ||
+        marker_named.st_nlink != 1 || rename(temporary, argv[3]) != 0 || sync_directory(argv[3])) {
+      close(fd); return fail("invalidate", "other", 8);
+    }
+    if (puts("invalidated") == EOF || fflush(stdout) == EOF) { close(fd); return 8; }
+    return close(fd) == 0 ? 0 : 5;
+  }
+  if (lstat(argv[5], &source) || !S_ISDIR(source.st_mode) ||
+      (unsigned long long)source.st_dev != device || (unsigned long long)source.st_ino != inode) {
+    close(fd); return fail("identity", "changed", 4);
+  }
   if (sync_directory(argv[5]) || sync_directory(argv[6])) { close(fd); return 8; }
   int result;
 #ifdef __APPLE__
@@ -311,12 +355,17 @@ static int guarded_rename(int argc, char **argv) {
     return error == EEXIST || error == ENOTEMPTY ? fail("rename", "EEXIST", 9) : fail_errno("rename", error, 8);
   }
   if (sync_directory(argv[5]) || sync_directory(argv[6])) { close(fd); return 8; }
-  puts("moved"); fflush(stdout);
+  if (lstat(argv[6], &source) || !S_ISDIR(source.st_mode) ||
+      (unsigned long long)source.st_dev != device || (unsigned long long)source.st_ino != inode) {
+    close(fd); return fail("identity", "changed", 4);
+  }
+  if (puts("moved") == EOF || fflush(stdout) == EOF) { close(fd); return 8; }
   return close(fd) == 0 ? 0 : 5;
 }
 
 int main(int argc, char **argv) {
-  if (argc > 1 && strcmp(argv[1], "--guarded-rename") == 0) return guarded_rename(argc, argv);
+  if (argc > 1 && (strcmp(argv[1], "--guarded-rename") == 0 ||
+                   strcmp(argv[1], "--guarded-invalidate") == 0)) return guarded_rename(argc, argv);
   if (argc == 4 && strcmp(argv[1], "--rename-no-replace") == 0) {
     int result;
 #ifdef __APPLE__

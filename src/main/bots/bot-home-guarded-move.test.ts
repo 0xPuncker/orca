@@ -1,5 +1,13 @@
 import { createHash } from 'node:crypto'
-import { mkdirSync, mkdtempSync, rmSync, statSync, writeFileSync, existsSync } from 'node:fs'
+import {
+  mkdirSync,
+  mkdtempSync,
+  rmSync,
+  statSync,
+  symlinkSync,
+  writeFileSync,
+  existsSync
+} from 'node:fs'
 import { join } from 'node:path'
 import { spawnProcess } from '@orca/process-host'
 import { expect, it } from 'vitest'
@@ -20,22 +28,33 @@ it('fences competing and stale guarded moves and never replaces a destination', 
     const target = join(root, 'new')
     const token = createHash('sha256').update('operation-1').digest('hex')
     writeFileSync(lock, '', { mode: 0o600 })
-    writeFileSync(marker, token, { mode: 0o600 })
     mkdirSync(source)
     const identity = statSync(source, { bigint: true })
+    const payload = (generation: string, destination: string, direction = 'forward') =>
+      `${generation}\n${source}\n${destination}\n${identity.dev}\n${identity.ino}\n${direction}\n`
+    writeFileSync(marker, payload(token, target), { mode: 0o600 })
     const program = await journalLegacyFileLockPath()
-    const start = (destination = target, operationMarker = marker) => {
+    const start = (
+      destination = target,
+      operationMarker = marker,
+      direction = 'forward',
+      operationSource = source,
+      operation = '--guarded-rename',
+      operationLock = lock,
+      generation = token
+    ) => {
       const child = spawnProcess({
         program,
         args: [
-          '--guarded-rename',
-          lock,
+          operation,
+          operationLock,
           operationMarker,
-          token,
-          source,
+          generation,
+          operationSource,
           destination,
           String(identity.dev),
-          String(identity.ino)
+          String(identity.ino),
+          direction
         ],
         stdio: 'pipe'
       })
@@ -81,7 +100,7 @@ it('fences competing and stale guarded moves and never replaces a destination', 
     expect(await ready(disconnected)).toBe('locked\n')
     const disconnectedResult = result(disconnected)
     disconnected.stdin.end()
-    expect(await disconnectedResult).toBe(0)
+    expect(await disconnectedResult).toBe(8)
     expect(existsSync(source)).toBe(true)
     const coordinator = spawnProcess({
       program: 'node',
@@ -96,7 +115,8 @@ it('fences competing and stale guarded moves and never replaces a destination', 
         source,
         target,
         String(identity.dev),
-        String(identity.ino)
+        String(identity.ino),
+        'forward'
       ],
       stdio: 'pipe'
     })
@@ -116,15 +136,60 @@ it('fences competing and stale guarded moves and never replaces a destination', 
     first.kill('SIGKILL')
     await firstResult
     expect(existsSync(source)).toBe(true)
-    writeFileSync(marker, createHash('sha256').update('operation-2').digest('hex'))
+    const profileA = join(root, 'profile-a')
+    const profileB = join(root, 'profile-b')
+    symlinkSync(root, profileA)
+    symlinkSync(root, profileB)
+    const firstProfile = start(
+      target,
+      join(profileA, 'marker'),
+      'forward',
+      source,
+      '--guarded-rename',
+      join(profileA, 'lock')
+    )
+    expect(await ready(firstProfile)).toBe('locked\n')
+    const secondProfile = start(
+      target,
+      join(profileB, 'marker'),
+      'forward',
+      source,
+      '--guarded-rename',
+      join(profileB, 'lock')
+    )
+    const secondProfileResult = result(secondProfile)
+    expect(await secondProfileResult).toBe(6)
+    const firstProfileResult = result(firstProfile)
+    firstProfile.stdin.end()
+    expect(await firstProfileResult).toBe(8)
+    const mismatchedProfile = start(
+      join(profileB, 'new'),
+      join(profileB, 'marker'),
+      'forward',
+      join(profileB, 'old'),
+      '--guarded-rename',
+      join(profileB, 'lock')
+    )
+    expect(await ready(mismatchedProfile)).toBe('locked\n')
+    const mismatchResult = result(mismatchedProfile)
+    mismatchedProfile.stdin.end('commit\n')
+    expect(await mismatchResult).toBe(4)
+    expect(existsSync(source)).toBe(true)
+    for (let attempt = 0; attempt < 2; attempt++) {
+      const recovery = start(target, marker, 'forward', source, '--guarded-invalidate')
+      expect(await ready(recovery)).toBe('locked\n')
+      const recoveryResult = result(recovery)
+      recovery.stdin.end('commit\n')
+      expect(await recoveryResult).toBe(0)
+    }
     const stale = start()
     expect(await ready(stale)).toBe('locked\n')
     const staleResult = result(stale)
     stale.stdin.end('commit\n')
     expect(await staleResult).toBe(4)
     expect(existsSync(source)).toBe(true)
-    writeFileSync(marker, token)
-    writeFileSync(lock, token)
+    writeFileSync(marker, payload(token, target))
+    writeFileSync(lock, payload(token, target))
     const aliased = start(target, lock)
     expect(await ready(aliased)).toBe('locked\n')
     const aliasedResult = result(aliased)
@@ -140,6 +205,25 @@ it('fences competing and stale guarded moves and never replaces a destination', 
     expect(existsSync(source)).toBe(true)
     expect(statSync(target).isDirectory()).toBe(true)
     const secondTarget = join(root, 'final')
+    const changedTarget = start(secondTarget)
+    expect(await ready(changedTarget)).toBe('locked\n')
+    const changedTargetResult = result(changedTarget)
+    changedTarget.stdin.end('commit\n')
+    expect(await changedTargetResult).toBe(4)
+    expect(existsSync(source)).toBe(true)
+    mkdirSync(join(root, 'alias'))
+    const changedSource = start(target, marker, 'forward', `${root}/alias/../old`)
+    expect(await ready(changedSource)).toBe('locked\n')
+    const changedSourceResult = result(changedSource)
+    changedSource.stdin.end('commit\n')
+    expect(await changedSourceResult).toBe(4)
+    expect(existsSync(source)).toBe(true)
+    const changedDirection = start(target, marker, 'rollback')
+    expect(await ready(changedDirection)).toBe('locked\n')
+    const changedDirectionResult = result(changedDirection)
+    changedDirection.stdin.end('commit\n')
+    expect(await changedDirectionResult).toBe(4)
+    writeFileSync(marker, payload(token, secondTarget))
     const winner = start(secondTarget)
     expect(await ready(winner)).toBe('locked\n')
     const winnerResult = result(winner)
@@ -147,6 +231,51 @@ it('fences competing and stale guarded moves and never replaces a destination', 
     expect(await winnerResult).toBe(0)
     expect(existsSync(source)).toBe(false)
     expect(existsSync(secondTarget)).toBe(true)
+    const afterMove = start(secondTarget, marker, 'forward', source, '--guarded-invalidate')
+    expect(await ready(afterMove)).toBe('locked\n')
+    const afterMoveResult = result(afterMove)
+    afterMove.stdin.end('commit\n')
+    expect(await afterMoveResult).toBe(0)
+    const delayed = start(secondTarget)
+    expect(await ready(delayed)).toBe('locked\n')
+    const delayedResult = result(delayed)
+    delayed.stdin.end('commit\n')
+    expect(await delayedResult).toBe(4)
+    expect(existsSync(secondTarget)).toBe(true)
+    const rollbackToken = createHash('sha256').update('operation-rollback').digest('hex')
+    writeFileSync(
+      marker,
+      `${rollbackToken}\n${secondTarget}\n${source}\n${identity.dev}\n${identity.ino}\nrollback\n`
+    )
+    const rollback = start(
+      source,
+      marker,
+      'rollback',
+      secondTarget,
+      '--guarded-rename',
+      lock,
+      rollbackToken
+    )
+    expect(await ready(rollback)).toBe('locked\n')
+    const rollbackResult = result(rollback)
+    rollback.stdin.end('commit\n')
+    expect(await rollbackResult).toBe(0)
+    expect(existsSync(source)).toBe(true)
+    for (let attempt = 0; attempt < 2; attempt++) {
+      const recovery = start(
+        source,
+        marker,
+        'rollback',
+        secondTarget,
+        '--guarded-invalidate',
+        lock,
+        rollbackToken
+      )
+      expect(await ready(recovery)).toBe('locked\n')
+      const recoveryResult = result(recovery)
+      recovery.stdin.end('commit\n')
+      expect(await recoveryResult).toBe(0)
+    }
   } finally {
     for (const child of children) {
       if (child.exitCode === null && child.signalCode === null) {
