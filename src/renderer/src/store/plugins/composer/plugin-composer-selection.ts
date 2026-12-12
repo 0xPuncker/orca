@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { create } from 'zustand'
 import {
   EMPTY_PLUGIN_COMPOSER_SELECTION_SNAPSHOT,
@@ -218,8 +218,10 @@ export function usePluginComposerSendGuard(
     }
   }, [])
   const latest = useRef({ target, activeAgent })
-  latest.current = { target, activeAgent }
   const expected = JSON.stringify({ target, activeAgent })
+  useLayoutEffect(() => {
+    latest.current = { target, activeAgent }
+  }, [target, activeAgent])
   return useCallback(
     async (agent: string): Promise<() => boolean> => {
       for (let attempt = 0; attempt < 3; attempt++) {
