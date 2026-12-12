@@ -54,53 +54,61 @@ export async function resolvePluginComposerSelectionForRequest(
     return null
   }
   const request = parsed.data
-  const pushed = pluginService.options.composerSelection
-    ? resolvePushedComposerSelection(
-        pluginService.options.composerSelection.snapshot().selections,
-        {
+  const state = pluginService.options.composerSelection
+  for (let attempt = 0; attempt < 3; attempt++) {
+    const snapshot = state?.snapshot()
+    const pushed = snapshot
+      ? resolvePushedComposerSelection(snapshot.selections, {
           workspaceId: request.workspaceId,
           workspaceIdentityKey: request.workspaceIdentityKey
+        })
+      : null
+
+    if (!pluginHookWanted('composer.selection.resolve')) {
+      return pushed
+    }
+
+    try {
+      const decided = await runPluginHook(
+        'composer.selection.resolve',
+        composerSelectionResolveHookPayloadSchema,
+        {
+          workspaceId: request.workspaceId,
+          ...(request.workspaceIdentityKey !== undefined
+            ? { workspaceIdentityKey: request.workspaceIdentityKey }
+            : {}),
+          ...(request.hostId !== undefined ? { hostId: request.hostId } : {}),
+          ...(request.path !== undefined ? { path: request.path } : {}),
+          ...(pushed?.allow ? { allow: [...pushed.allow] } : {}),
+          ...(pushed?.agent !== undefined ? { agent: pushed.agent } : {}),
+          ...(pushed?.model !== undefined ? { model: pushed.model } : {}),
+          ...(pushed?.effort !== undefined ? { effort: pushed.effort } : {}),
+          ...(pushed?.mode !== undefined ? { mode: pushed.mode } : {}),
+          ...(pushed?.reason !== undefined ? { reason: pushed.reason } : {})
         }
       )
-    : null
-
-  if (!pluginHookWanted('composer.selection.resolve')) {
-    return pushed
-  }
-
-  try {
-    const decided = await runPluginHook(
-      'composer.selection.resolve',
-      composerSelectionResolveHookPayloadSchema,
-      {
-        workspaceId: request.workspaceId,
-        ...(request.workspaceIdentityKey !== undefined
-          ? { workspaceIdentityKey: request.workspaceIdentityKey }
-          : {}),
-        ...(request.hostId !== undefined ? { hostId: request.hostId } : {}),
-        ...(request.path !== undefined ? { path: request.path } : {}),
-        ...(pushed?.allow ? { allow: [...pushed.allow] } : {}),
-        ...(pushed?.agent !== undefined ? { agent: pushed.agent } : {}),
-        ...(pushed?.model !== undefined ? { model: pushed.model } : {}),
-        ...(pushed?.effort !== undefined ? { effort: pushed.effort } : {}),
-        ...(pushed?.mode !== undefined ? { mode: pushed.mode } : {}),
-        ...(pushed?.reason !== undefined ? { reason: pushed.reason } : {})
+      if (snapshot && state?.snapshot().version !== snapshot.version) {
+        continue
       }
-    )
-    const resolved: PluginComposerSelection = {
-      ...(pushed?.pluginKey ? { pluginKey: pushed.pluginKey } : {}),
-      ...(decided.agent !== undefined ? { agent: decided.agent } : {}),
-      ...(decided.model !== undefined ? { model: decided.model } : {}),
-      ...(decided.effort !== undefined ? { effort: decided.effort } : {}),
-      ...(decided.allow !== undefined ? { allow: decided.allow } : {}),
-      ...(decided.mode !== undefined ? { mode: decided.mode } : {}),
-      ...(decided.reason !== undefined ? { reason: decided.reason } : {})
+      const resolved: PluginComposerSelection = {
+        ...(pushed?.pluginKey ? { pluginKey: pushed.pluginKey } : {}),
+        ...(decided.agent !== undefined ? { agent: decided.agent } : {}),
+        ...(decided.model !== undefined ? { model: decided.model } : {}),
+        ...(decided.effort !== undefined ? { effort: decided.effort } : {}),
+        ...(decided.allow !== undefined ? { allow: decided.allow } : {}),
+        ...(decided.mode !== undefined ? { mode: decided.mode } : {}),
+        ...(decided.reason !== undefined ? { reason: decided.reason } : {})
+      }
+      return isNonEmptyComposerSelection(resolved) ? resolved : null
+    } catch {
+      if (snapshot && state?.snapshot().version !== snapshot.version) {
+        continue
+      }
+      // Fail open when the resolver fails.
+      return pushed
     }
-    return isNonEmptyComposerSelection(resolved) ? resolved : null
-  } catch {
-    // Fail open: a broken resolver hook must never break the chat composer.
-    return pushed
   }
+  return null
 }
 
 /** Desktop windows read plugin composer selections and hear live push/prune/refresh snapshots. */
