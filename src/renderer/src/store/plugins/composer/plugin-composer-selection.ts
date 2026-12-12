@@ -138,11 +138,14 @@ export function useWorkspacePluginComposerSelection(
   )
 
   const [hookState, setHookState] = useState<{
-    key: string
+    targetKey: string
+    generation: number
     selection: PluginComposerSelection | null
   } | null>(null)
 
-  const requestKey = `${snapshot.version}\0${workspaceId ?? ''}\0${workspaceIdentityKey ?? ''}\0${hostId ?? ''}\0${path ?? ''}`
+  const targetKey = `${workspaceId ?? ''}\0${workspaceIdentityKey ?? ''}\0${hostId ?? ''}\0${path ?? ''}`
+  const generation = snapshot.resolverGeneration ?? 0
+  const requestKey = `${snapshot.version}\0${generation}\0${targetKey}`
 
   useEffect(() => {
     const resolve = window.api?.plugins?.resolveComposerSelection
@@ -161,7 +164,8 @@ export function useWorkspacePluginComposerSelection(
       .then((selection) => {
         if (!cancelled) {
           setHookState({
-            key: requestKey,
+            targetKey,
+            generation,
             selection: isNonEmptyComposerSelection(selection) ? selection : null
           })
         }
@@ -176,11 +180,13 @@ export function useWorkspacePluginComposerSelection(
       cancelled = true
     }
   }, [
+    generation,
     hasTarget,
     hostId,
     path,
     requestKey,
     snapshot.hasResolverHook,
+    targetKey,
     workspaceId,
     workspaceIdentityKey
   ])
@@ -188,7 +194,12 @@ export function useWorkspacePluginComposerSelection(
   if (!target) {
     return null
   }
-  if (snapshot.hasResolverHook && hookState && hookState.key === requestKey) {
+  if (
+    snapshot.hasResolverHook &&
+    hookState &&
+    hookState.targetKey === targetKey &&
+    hookState.generation === generation
+  ) {
     return hookState.selection
   }
   return pushed

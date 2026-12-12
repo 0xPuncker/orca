@@ -127,12 +127,13 @@ export function useNativeChatHarnessSwitch(args: {
   const [manualOverride, setManualOverride] = useState<{
     scopeKey: string
     activeAgent: string
+    selectedAgent: string
     signature: string
   } | null>(null)
   const manualOverrideSignature =
     manualOverride &&
     manualOverride.scopeKey === scopeKey &&
-    manualOverride.activeAgent === activeAgent
+    (manualOverride.activeAgent === activeAgent || manualOverride.selectedAgent === activeAgent)
       ? manualOverride.signature
       : null
 
@@ -164,7 +165,12 @@ export function useNativeChatHarnessSwitch(args: {
         return false
       }
       if (pluginSignature) {
-        setManualOverride({ scopeKey, activeAgent, signature: pluginSignature })
+        setManualOverride({
+          scopeKey,
+          activeAgent,
+          selectedAgent: agent,
+          signature: pluginSignature
+        })
       }
       // A pick of the running agent clears the stored pick; every send carries { agent: activeAgent } by default.
       return setNativeChatComposerTargetSelection(

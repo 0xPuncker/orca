@@ -39,6 +39,8 @@ import { shouldAllowComposerEnterSubmitTarget } from '@/lib/workspace/creation/n
 import { isScreenSubmitShortcut } from '@/lib/keyboard/screen-submit-shortcut'
 import type { TuiAgent } from '../../../../../shared/agent-launch/catalog/tui-agent'
 import {
+  isQuickAgentAllowed,
+  quickDisabledAgents,
   useQuickPluginComposerSelection,
   useQuickPluginPickerDraft
 } from './use-quick-plugin-composer-selection'
@@ -120,12 +122,15 @@ function QuickTabBody({
   )
   // The rows' host list governs picks; until a paired server states it, preselect by this client's list.
   const { disabledTuiAgents: hostDisabled } = observation.preferences
-  const disabled = observation.preferencesInherited ? settings?.disabledTuiAgents : hostDisabled
+  const hostDisabledAgents = observation.preferencesInherited
+    ? settings?.disabledTuiAgents
+    : hostDisabled
   const pluginComposerSelection = useQuickPluginComposerSelection(
     cardProps.selectedRepoExecutionHostId,
     cardProps.selectedRepoPath
   )
-  const preferredDefaultAgent = pluginComposerSelection?.preferredAgent ?? settings?.defaultTuiAgent
+  const disabled = quickDisabledAgents(hostDisabledAgents, pluginComposerSelection.selection)
+  const preferredDefaultAgent = pluginComposerSelection.preferredAgent ?? settings?.defaultTuiAgent
   // Pending discovery preserves the existing catalog fallback; current facts settle the default.
   const preferredQuickAgent = pickQuickWorkspaceAgent(
     preferredDefaultAgent,
@@ -141,7 +146,7 @@ function QuickTabBody({
     detectedAgentIds: cardProps.detectedAgentIds,
     offeredAgentIds,
     selectedChoiceUnresolved: Boolean(quickAgentOverride && choicePending(quickAgentOverride)),
-    disabledTuiAgents: hostDisabled
+    disabledTuiAgents: disabled
   })
   if (override !== quickAgentOverride) {
     // Repair invalid picks before children render an unavailable option.
@@ -167,7 +172,10 @@ function QuickTabBody({
     Boolean(launchSelection.cli)
   )
   const pickerDraft = manualPickerDraft ?? pluginPickerDraft
-  const createDisabled = formDisabled || !launchSelection.ready
+  const createDisabled =
+    formDisabled ||
+    !launchSelection.ready ||
+    !isQuickAgentAllowed(quickAgent, pluginComposerSelection.selection)
 
   const handleQuickAgentChange = useCallback(
     (
@@ -176,10 +184,13 @@ function QuickTabBody({
       draft?: AgentPickerDraft,
       entry?: AgentPickerEntry
     ) => {
+      if (!isQuickAgentAllowed(agent, pluginComposerSelection.selection)) {
+        return
+      }
       setQuickAgentOverride(agent)
       setQuickAgentPick({ agent, surface, draft, entry, contextKey: observation.contextKey })
     },
-    [observation.contextKey]
+    [observation.contextKey, pluginComposerSelection.selection]
   )
 
   const handleCreate = useCallback(async (): Promise<void> => {

@@ -1,5 +1,8 @@
 import { useMemo } from 'react'
-import { isTuiAgent } from '../../../../../shared/agent-launch/catalog/tui-agent-config'
+import {
+  isTuiAgent,
+  TUI_AGENT_CONFIG
+} from '../../../../../shared/agent-launch/catalog/tui-agent-config'
 import type { TuiAgent } from '../../../../../shared/agent-launch/catalog/tui-agent'
 import type { AgentPickerDraft } from '../../../../../shared/agent-launch/picker/agent-launch-picker'
 import type { PluginComposerSelection } from '../../../../../shared/plugins/contributions/plugin-composer-selection'
@@ -45,4 +48,26 @@ export function useQuickPluginPickerDraft(
       }
     }
   }, [selection, agent, manualDraft, cli])
+}
+
+export function isQuickAgentAllowed(
+  agent: TuiAgent | null,
+  selection: PluginComposerSelection | null | undefined
+): boolean {
+  return (
+    !agent ||
+    selection?.mode !== 'enforce' ||
+    !selection.allow?.length ||
+    selection.allow.includes(agent)
+  )
+}
+
+export function quickDisabledAgents(
+  disabled: readonly TuiAgent[] | undefined,
+  selection: PluginComposerSelection | null | undefined
+): TuiAgent[] {
+  const blocked = Object.keys(TUI_AGENT_CONFIG)
+    .filter(isTuiAgent)
+    .filter((agent) => !isQuickAgentAllowed(agent, selection))
+  return [...new Set([...(disabled ?? []), ...blocked])]
 }

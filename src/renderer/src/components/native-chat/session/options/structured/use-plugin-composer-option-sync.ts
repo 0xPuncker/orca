@@ -44,7 +44,14 @@ export function usePluginComposerOptionSync(args: {
       appliedRef.current = { signature, keys: new Set() }
     }
     const writes = computePluginSameAgentOptionWrites(pluginSelection, activeAgent, optionSnapshot)
-    const pending = writes.filter(([id, value]) => !appliedRef.current.keys.has(`${id}:${value}`))
+    for (const [id, value, satisfied] of writes) {
+      if (satisfied) {
+        appliedRef.current.keys.add(`${id}:${value}`)
+      }
+    }
+    const pending = writes.filter(
+      ([id, value, satisfied]) => !satisfied && !appliedRef.current.keys.has(`${id}:${value}`)
+    )
     if (pending.length === 0) {
       return
     }

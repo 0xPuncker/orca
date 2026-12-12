@@ -138,4 +138,24 @@ describe('useWorkspacePluginComposerSelection', () => {
       expect(result.current).toBeNull()
     })
   })
+
+  it('keeps a same-participant policy during refresh but clears it when participants change', async () => {
+    resolveComposerSelection.mockResolvedValueOnce({ agent: 'codex', model: 'gpt-5.4' })
+    const { result } = renderHook(() =>
+      useWorkspacePluginComposerSelection({ workspaceId: 'ws-1' })
+    )
+    act(() =>
+      listener?.({ version: 1, resolverGeneration: 1, hasResolverHook: true, selections: {} })
+    )
+    await waitFor(() => expect(result.current?.agent).toBe('codex'))
+    resolveComposerSelection.mockImplementation(() => new Promise(() => undefined))
+    act(() =>
+      listener?.({ version: 2, resolverGeneration: 1, hasResolverHook: true, selections: {} })
+    )
+    expect(result.current?.agent).toBe('codex')
+    act(() =>
+      listener?.({ version: 3, resolverGeneration: 2, hasResolverHook: true, selections: {} })
+    )
+    expect(result.current).toBeNull()
+  })
 })

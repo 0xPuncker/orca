@@ -1,8 +1,7 @@
 // @vitest-environment happy-dom
-import { act, cleanup, renderHook, waitFor } from '@testing-library/react'
+import { act, cleanup, renderHook } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { useNativeChatHarnessSwitch } from './use-native-chat-harness-switch'
-import { usePluginComposerOptionSync } from './use-plugin-composer-option-sync'
 import { readNativeChatComposerDraft } from '../../../drafts/native-chat-composer-draft-store'
 import { clearDraftMemoryForTests } from '../../../drafts/native-chat-composer-draft-memory'
 import {
@@ -16,10 +15,6 @@ import {
   resetNativeChatComposerDraftLoadForTests
 } from '../../../drafts/native-chat-composer-draft-load'
 import type { PluginComposerSelection } from '../../../../../../../shared/plugins/contributions/plugin-composer-selection'
-import type {
-  SessionOptionDescriptor,
-  SessionOptionsSurface
-} from '../../../../../../../shared/native-chat/input/native-chat-session-options'
 
 vi.mock(
   '../../../../../../../shared/agent-session/lifecycle/provider-switch/agent-session-provider-switch-release',
@@ -170,103 +165,28 @@ describe('useNativeChatHarnessSwitch plugin composer sync', () => {
   })
 })
 
-describe('usePluginComposerOptionSync same-agent model and effort sync', () => {
-  function makeSnapshot(
-    currentModel = 'claude-haiku-4-5',
-    currentEffort = 'low'
-  ): SessionOptionDescriptor[] {
-    return [
-      {
-        id: 'model',
-        category: 'model',
-        label: 'Model',
-        settable: true,
-        valueSource: 'reported',
-        transport: 'agent-session',
-        kind: {
-          type: 'select',
-          currentValue: currentModel,
-          choices: [
-            { value: 'claude-haiku-4-5', label: 'Haiku' },
-            { value: 'claude-sonnet-4-6', label: 'Sonnet' }
-          ]
-        }
-      },
-      {
-        id: 'effort',
-        category: 'thought_level',
-        label: 'Effort',
-        settable: true,
-        valueSource: 'reported',
-        transport: 'agent-session',
-        kind: {
-          type: 'select',
-          currentValue: currentEffort,
-          choices: [
-            { value: 'low', label: 'Low' },
-            { value: 'high', label: 'High' }
-          ]
-        }
-      }
-    ]
-  }
-
-  it('applies model then effort once per policy signature and skips unrecognized values cleanly', async () => {
-    const setOption = vi.fn(async () => ({ snapshot: [] }))
-    const surface: SessionOptionsSurface = {
-      getSnapshot: () => [],
-      setOption,
-      invokeAction: async () => ({ snapshot: [] }),
-      subscribe: () => () => undefined
-    }
-
-    const { rerender } = renderHook(
+describe('manual policy override lifetime', () => {
+  it('survives the selected agent becoming active until the policy changes', async () => {
+    const policy: PluginComposerSelection = { agent: 'codex', mode: 'observe' }
+    const { result, rerender } = renderHook(
       ({
-        pluginSelection,
-        optionSnapshot
+        activeAgent,
+        pluginSelection
       }: {
-        pluginSelection: PluginComposerSelection | null
-        optionSnapshot: SessionOptionDescriptor[]
-      }) =>
-        usePluginComposerOptionSync({
-          activeAgent: 'claude',
-          pluginSelection,
-          optionsSurface: surface,
-          optionSnapshot
-        }),
-      {
-        initialProps: {
-          pluginSelection: {
-            agent: 'claude',
-            model: 'claude-sonnet-4-6',
-            effort: 'high'
-          },
-          optionSnapshot: makeSnapshot()
-        }
-      }
+        activeAgent: string
+        pluginSelection: PluginComposerSelection
+      }) => useNativeChatHarnessSwitch({ ...BASE_ARGS, activeAgent, pluginSelection }),
+      { initialProps: { activeAgent: 'claude', pluginSelection: policy } }
     )
-
-    await waitFor(() => {
-      expect(setOption).toHaveBeenCalledTimes(2)
+    await act(async () => {
+      await result.current?.switchTo('gemini')
     })
-    expect(setOption.mock.calls).toEqual([
-      ['model', 'claude-sonnet-4-6'],
-      ['effort', 'high']
-    ])
-
-    // If the user manually switches back to haiku under the same policy signature, do not fight them.
-    setOption.mockClear()
+    rerender({ activeAgent: 'gemini', pluginSelection: policy })
+    expect(result.current?.selectedAgent).toBe('gemini')
     rerender({
-      pluginSelection: { agent: 'claude', model: 'claude-sonnet-4-6', effort: 'high' },
-      optionSnapshot: makeSnapshot('claude-haiku-4-5', 'low')
+      activeAgent: 'gemini',
+      pluginSelection: { agent: 'codex', model: 'new-model', mode: 'observe' }
     })
-    expect(setOption).not.toHaveBeenCalled()
-
-    // An unrecognized model id fails open (never dispatched).
-    rerender({
-      pluginSelection: { agent: 'claude', model: 'nonexistent-model', effort: 'high' },
-      optionSnapshot: makeSnapshot('claude-sonnet-4-6', 'high')
-    })
-    expect(setOption).not.toHaveBeenCalled()
+    expect(result.current?.selectedAgent).toBe('codex')
   })
 })

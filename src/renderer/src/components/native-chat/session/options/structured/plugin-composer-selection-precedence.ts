@@ -107,7 +107,7 @@ export function computePluginSameAgentOptionWrites(
   selection: PluginComposerSelection | null | undefined,
   activeAgent: string,
   snapshot: readonly SessionOptionDescriptor[]
-): [id: 'model' | 'effort', value: string][] {
+): [id: 'model' | 'effort', value: string, satisfied: boolean][] {
   if (!isNonEmptyComposerSelection(selection)) {
     return []
   }
@@ -118,7 +118,7 @@ export function computePluginSameAgentOptionWrites(
     ['model', selection.model],
     ['effort', selection.effort]
   ]
-  const writes: [id: 'model' | 'effort', value: string][] = []
+  const writes: [id: 'model' | 'effort', value: string, satisfied: boolean][] = []
   for (const [id, value] of desired) {
     if (!value) {
       continue
@@ -132,10 +132,7 @@ export function computePluginSameAgentOptionWrites(
       continue
     }
     const currentValue = row.fallbackModel ?? row.kind.currentValue
-    if (row.valueSource !== 'unknown' && currentValue === value) {
-      continue
-    }
-    writes.push([id, value])
+    writes.push([id, value, row.valueSource !== 'unknown' && currentValue === value])
   }
   return writes
 }
