@@ -30362,7 +30362,9 @@
       "runsOn": "Runs on {{host}}",
       "permissionNeeded": "Permission needed",
       "unpin": "Unpin",
-      "pin": "Pin to top"
+      "pin": "Pin to top",
+      "favoriteMark": "Favorite",
+      "pinnedMark": "Pinned"
     },
     "new": {
       "agentClaude": "Claude Code",
@@ -31620,7 +31622,9 @@
       "deliveryUnconfirmed": "Delivery unconfirmed",
       "starting": "Starting…",
       "notStarted": "Not started",
-      "renameThreadNeedsHostUpdate": "Update Orca on {{host}} to rename threads."
+      "renameThreadNeedsHostUpdate": "Update Orca on {{host}} to rename threads.",
+      "removeFavorite": "Remove from favorites",
+      "addFavorite": "Add to favorites"
     },
     "google": {
       "turnOn": {

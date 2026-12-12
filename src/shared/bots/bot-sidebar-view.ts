@@ -29,6 +29,8 @@ export type BotSidebarView = {
   groupsFirst: boolean
   /** Rows the owner pinned, listed above the rest in pin order. */
   pinnedIds: string[]
+  /** Favorite group chats: starred and listed first, above pinned rows, in favorite order. */
+  favoriteGroupIds: string[]
 }
 
 // Bounds a relayed or hand-edited list; far above any real sidebar.
@@ -55,7 +57,8 @@ export const DEFAULT_BOT_SIDEBAR_VIEW: BotSidebarView = {
   hideSharedBots: false,
   hideSleepingWorkers: false,
   groupsFirst: false,
-  pinnedIds: []
+  pinnedIds: [],
+  favoriteGroupIds: []
 }
 
 /** Saved or relayed options, any missing or unknown field at its default. */
@@ -70,7 +73,8 @@ export function normalizeBotSidebarView(value: unknown): BotSidebarView {
     hideSharedBots: saved.hideSharedBots === true,
     hideSleepingWorkers: saved.hideSleepingWorkers === true,
     groupsFirst: saved.groupsFirst === true,
-    pinnedIds: normalizeSidebarIds(saved.pinnedIds)
+    pinnedIds: normalizeSidebarIds(saved.pinnedIds),
+    favoriteGroupIds: normalizeSidebarIds(saved.favoriteGroupIds)
   }
 }
 
@@ -99,26 +103,29 @@ type ArrangedEntry =
   | { kind: 'bot'; id?: string; bot: { name: string; paused: boolean; createdAt?: unknown } }
   | { kind: 'group'; id?: string; group: { name: string; createdAt?: unknown } }
 
-/** Pinned rows first in pin order, then (with Groups first) group chats, then the rest; stable. */
+/** Favorite group chats, then pinned rows, each in their saved order; then (with Groups first)
+ *  group chats, then the rest, as sorted. */
 function withOwnerPlacement<E extends ArrangedEntry>(entries: E[], view: BotSidebarView): E[] {
+  const favoriteRank = new Map(view.favoriteGroupIds.map((id, index) => [id, index]))
   const pinRank = new Map(view.pinnedIds.map((id, index) => [id, index]))
-  if (pinRank.size === 0 && !view.groupsFirst) {
+  if (favoriteRank.size === 0 && pinRank.size === 0 && !view.groupsFirst) {
     return entries
   }
-  const tier = (entry: E): number =>
-    entry.id !== undefined && pinRank.has(entry.id)
-      ? 0
-      : view.groupsFirst && entry.kind === 'group'
-        ? 1
-        : 2
+  const placed = (entry: E): { tier: number; rank: number } => {
+    const favorite = entry.kind === 'group' && entry.id !== undefined && favoriteRank.get(entry.id)
+    if (typeof favorite === 'number') {
+      return { tier: 0, rank: favorite }
+    }
+    const pin = entry.id === undefined ? undefined : pinRank.get(entry.id)
+    if (pin !== undefined) {
+      return { tier: 1, rank: pin }
+    }
+    return { tier: view.groupsFirst && entry.kind === 'group' ? 2 : 3, rank: 0 }
+  }
   return entries
-    .map((entry, index) => ({ entry, index, tier: tier(entry) }))
+    .map((entry, index) => ({ entry, index, ...placed(entry) }))
     .sort(
-      (left, right) =>
-        left.tier - right.tier ||
-        (left.tier === 0
-          ? pinRank.get(left.entry.id!)! - pinRank.get(right.entry.id!)!
-          : left.index - right.index)
+      (left, right) => left.tier - right.tier || left.rank - right.rank || left.index - right.index
     )
     .map(({ entry }) => entry)
 }
