@@ -184,7 +184,10 @@ const extraMetadata = buildElectronBuilderExtraMetadata({
 })
 // Separate dev-channel repos: 24 hourly tags/day would evict stable/RC from the ten-entry release feed; isolate adhoc from hourly subscribers too.
 const devChannelRepo = isHourlyChannel ? 'orca-hourly' : isAdhocChannel ? 'orca-adhoc' : null
-const appId = 'com.stablyai.orca'
+// ORCA_CUSTOM_BUILD=1: fork build with its own bundle id, name and no orca:// claim, installed beside Orca.app.
+const isCustomBuild = process.env.ORCA_CUSTOM_BUILD === '1'
+// Keep in sync with CUSTOM_BUILD_BUNDLE_ID in src/main/custom-build/custom-build-identity.ts.
+const appId = isCustomBuild ? 'io.github.0xpuncker.orcadev' : 'com.stablyai.orca'
 const featureWallResources = {
   from: 'resources/onboarding/feature-wall',
   to: 'onboarding/feature-wall'
@@ -343,8 +346,8 @@ const ORCA_MAC_TEAM_ID = '6CX3WHS9HZ'
 /** @type {import('electron-builder').Configuration} */
 module.exports = {
   appId,
-  productName: 'Orca',
-  protocols: [{ name: 'Orca', schemes: ['orca'] }],
+  productName: isCustomBuild ? 'Orca Dev' : 'Orca',
+  protocols: isCustomBuild ? [] : [{ name: 'Orca', schemes: ['orca'] }],
   releaseInfo: createUpdateManifestReleaseInfo(),
   toolsets: { appimage: '1.0.3' },
   // Temporary while on SignPath quota: omit the INTEGRITY/ELECTRONASAR resource from Orca.exe

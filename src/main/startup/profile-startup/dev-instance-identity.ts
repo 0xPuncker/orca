@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto'
 import path from 'node:path'
 import type { AppIdentity } from '../../../shared/app-lifecycle/identity/app-identity'
+import { CUSTOM_BUILD_APP_NAME, isCustomBuild } from '../../custom-build/custom-build-identity'
 
 const BASE_APP_NAME = 'Orca'
 const BASE_APP_USER_MODEL_ID = 'com.stablyai.orca'
@@ -55,9 +56,10 @@ export function getDevInstanceIdentity(
   env: NodeJS.ProcessEnv = process.env
 ): DevInstanceIdentity {
   if (!isDev) {
+    const packagedName = isCustomBuild() ? CUSTOM_BUILD_APP_NAME : BASE_APP_NAME
     return {
-      name: BASE_APP_NAME,
-      appName: BASE_APP_NAME,
+      name: packagedName,
+      appName: packagedName,
       isDev: false,
       devLabel: null,
       devBranch: null,

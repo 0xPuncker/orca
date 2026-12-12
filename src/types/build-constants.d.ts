@@ -9,3 +9,6 @@ declare const ORCA_DIAGNOSTICS_TOKEN_URL: string | null
 
 // Full commit the build was made from (`git rev-parse HEAD`); official skill installs pin to it.
 declare const ORCA_BUILD_COMMIT: string
+
+// ORCA_CUSTOM_BUILD=1 marks a fork build that installs beside the official app and never auto-updates.
+declare const ORCA_CUSTOM_BUILD: boolean
