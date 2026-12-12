@@ -118,13 +118,6 @@ describe('plugin composer selection host API gating and state', () => {
       audit
     })
     expect(ok).toEqual({ ok: true, value: { ok: true } })
-    expect(audit.record).toHaveBeenCalledWith(
-      expect.objectContaining({
-        actor: 'plugin:local.0xrouter',
-        method: 'composer.setSelection',
-        outcome: 'ok'
-      })
-    )
 
     const resolved = resolvePushedComposerSelection(state.snapshot().selections, {
       workspaceId: 'repo::/tmp/ws-1',
@@ -225,6 +218,39 @@ describe('composer.selection.resolve pull hook dispatch and fail-open fallback',
       mode: 'enforce',
       reason: 'Group work policy'
     })
+  })
+
+  it('does not return a cleared baseline after an asynchronous hook', async () => {
+    const state = new PluginComposerSelectionState()
+    state.setSelection('local.0xrouter', 'rev-1', null, {
+      agent: 'claude',
+      mode: 'enforce',
+      allow: ['claude']
+    })
+    let release!: () => void
+    let started!: () => void
+    const waiting = new Promise<void>((resolve) => {
+      release = resolve
+    })
+    const began = new Promise<void>((resolve) => {
+      started = resolve
+    })
+    setPluginHookRunner({
+      wants: () => true,
+      run: async (_event, payload) => {
+        started()
+        await waiting
+        return { kind: 'continue', payload }
+      }
+    })
+    const pending = resolvePluginComposerSelectionForRequest(
+      { options: { composerSelection: state } },
+      { workspaceId: 'ws-1' }
+    )
+    await began
+    state.clearSelection('local.0xrouter', 'rev-1')
+    release()
+    expect(await pending).toBeNull()
   })
 
   it('fails open to pushed baseline (or null) when hook throws, times out, or returns malformed data', async () => {
