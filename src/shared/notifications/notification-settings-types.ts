@@ -41,6 +41,9 @@ export type NotificationSettings = {
   notifyHiddenWorkspaces: boolean
   /** macOS Dock unread-workspace count. Local only. */
   dockUnreadBadge: boolean
+  /** Replies a bot finishes in its own home (Home Chat, its automations and workers) send no
+   *  notification or unread, so bots reach the owner in group chats. Each bot can override it. */
+  botHomeRepliesQuiet: boolean
 }
 
 /** The switches a host applies to its own phone pushes; sounds and per-source mutes stay with each client. */

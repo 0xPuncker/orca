@@ -2287,7 +2287,13 @@
       },
       "noDiscordBots": "No bots on Discord yet",
       "noTelegramBots": "No bots on Telegram yet",
-      "noLarkBots": "No bots on Feishu / Lark yet"
+      "noLarkBots": "No bots on Feishu / Lark yet",
+      "homeReplies": "Home Chat replies",
+      "homeRepliesShow": "Notify",
+      "homeRepliesQuiet": "Quiet",
+      "homeRepliesGlobalQuiet": "Default (quiet)",
+      "homeRepliesGlobalShow": "Default (notify)",
+      "homeRepliesDescription": "Quiet sends no notification or unread when this bot finishes a reply in its home, so it reaches you in group chats."
     },
     "windowMaterial": {
       "description": "What shows behind translucent terminals. Requires restart.",
@@ -2509,6 +2515,10 @@
           "label": "Large chat history",
           "description": "Suggest deleting Orca chats with their workspace when chat history grows large."
         }
+      },
+      "botHomeRepliesQuiet": {
+        "label": "Quiet bots' Home replies",
+        "description": "A reply a bot finishes in its Home Chat, automations or workers sends no notification and marks nothing unread, so bots reach you in group chats. Questions and failures still notify. Each bot can override this in its settings."
       }
     },
     "automaticUpdates": {

@@ -222,6 +222,21 @@ export function NotificationsPane({
           }
         />
 
+        <NotificationSettingToggle
+          icon={<Bot className="size-4" />}
+          label={t('settings.notifications.botHomeRepliesQuiet.label', "Quiet bots' Home replies")}
+          description={t(
+            'settings.notifications.botHomeRepliesQuiet.description',
+            'A reply a bot finishes in its Home Chat, automations or workers sends no notification and marks nothing unread, so bots reach you in group chats. Questions and failures still notify. Each bot can override this in its settings.'
+          )}
+          checked={notificationSettings.botHomeRepliesQuiet}
+          onToggle={() =>
+            void updateNotificationSettings({
+              botHomeRepliesQuiet: !notificationSettings.botHomeRepliesQuiet
+            })
+          }
+        />
+
         {isMac && !isWebClientLocation() ? (
           <NotificationSettingToggle
             icon={<CircleDot className="size-4" />}

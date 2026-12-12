@@ -109,7 +109,9 @@ function dispatchStructuredAttention(
   }
   const bots = readBots()
   const botHome = botHomeOfSession(sessionId)
-  if (isBotAttentionSilenced(bots, botHome ?? tab.worktreeId, news)) {
+  const homeRepliesQuiet =
+    useAppStore.getState().settings?.notifications?.botHomeRepliesQuiet === true
+  if (isBotAttentionSilenced(bots, botHome ?? tab.worktreeId, news, homeRepliesQuiet)) {
     return
   }
   const attentionKey = agentSessionAttentionKey(edge)

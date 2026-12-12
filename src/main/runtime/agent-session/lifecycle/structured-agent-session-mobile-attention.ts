@@ -104,13 +104,15 @@ export function isStructuredAttentionMuted(
   deps: {
     isWorkspaceMuted: (workspaceId: string) => boolean
     bots: () => readonly Pick<Bot, 'folderWorkspaceId' | 'notifications'>[]
+    /** The global Quiet bots' Home replies setting. */
+    homeRepliesQuiet?: () => boolean
   },
   scope: AgentSessionExecutionLocation,
   news: NonNullable<ReturnType<typeof agentSessionAttentionNews>>
 ): boolean {
   return (
     deps.isWorkspaceMuted(scope.workspaceId) ||
-    isBotAttentionSilenced(deps.bots(), scope.workspaceId, news)
+    isBotAttentionSilenced(deps.bots(), scope.workspaceId, news, deps.homeRepliesQuiet?.() === true)
   )
 }
 
