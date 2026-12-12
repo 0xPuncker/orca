@@ -39,6 +39,7 @@ import {
   parseWorkspaceKey
 } from '../../../../../../shared/workspace/identity/workspace-scope'
 import { isBotAttentionSilenced } from '../../../../../../shared/bot-notifications'
+import { botHomeRepliesQuiet } from '@/lib/bot-home-replies-quiet'
 import { isQuietBotResult, quietBotResultText } from '../../../../../../shared/bot-quiet-result'
 import { agentSessionPendingQuestionFields } from '../../../../../../shared/notifications/agent-turn-notification-fields'
 import { getStructuredAgentSessionStatusFeed } from '@/runtime/native-chat/status/structured-agent-session-status-feed'
@@ -108,7 +109,7 @@ function dispatchStructuredAttention(
   }
   const bots = readBots()
   const botHome = botHomeOfSession(sessionId)
-  if (isBotAttentionSilenced(bots, botHome ?? tab.worktreeId, news)) {
+  if (isBotAttentionSilenced(bots, botHome ?? tab.worktreeId, news, botHomeRepliesQuiet())) {
     return
   }
   const attentionKey = agentSessionAttentionKey(edge)

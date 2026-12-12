@@ -108,7 +108,12 @@ export abstract class OrcaRuntimeWithBotSessionHost extends OrcaRuntimeWithBots 
     return {
       isMuted: (scope: Muted[1], news: Muted[2]) =>
         isStructuredAttentionMuted(
-          { isWorkspaceMuted, bots: () => this.wiredBotLookup.byHomeList(scope.workspaceId) },
+          {
+            isWorkspaceMuted,
+            bots: () => this.wiredBotLookup.byHomeList(scope.workspaceId),
+            homeRepliesQuiet: () =>
+              this.store?.getSettings()?.notifications?.botHomeRepliesQuiet === true
+          },
           scope,
           news
         ),

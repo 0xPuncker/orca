@@ -69,7 +69,9 @@ export const BotNotificationsSchema = lazyZodSchema(() =>
   z.object({
     needsPermission: z.boolean(),
     taskComplete: z.boolean(),
-    couldNotFinish: z.boolean()
+    couldNotFinish: z.boolean(),
+    /** Overrides the global Quiet bots' Home replies for this bot; absent follows it. */
+    homeReplies: z.enum(['show', 'quiet']).optional().catch(undefined)
   })
 )
 
