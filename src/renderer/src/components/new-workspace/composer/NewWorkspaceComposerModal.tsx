@@ -42,8 +42,10 @@ import {
   isQuickAgentAllowed,
   quickDisabledAgents,
   useQuickPluginComposerSelection,
-  useQuickPluginPickerDraft
+  useQuickPluginPickerDraft,
+  usePolicyScopedQuickPick
 } from './use-quick-plugin-composer-selection'
+import { pluginComposerSelectionSignature } from '../../../../../shared/plugins/contributions/plugin-composer-selection'
 import { translate } from '@/i18n/i18n'
 import { useTranslate } from '@/i18n/use-translate'
 import '@/components/sidebar/workspace-creation/folder/folder-workspace-source-repos'
@@ -156,9 +158,12 @@ function QuickTabBody({
     offeredAgentIds &&
     new Set([...offeredAgentIds, ...(quickAgent && choicePending(quickAgent) ? [quickAgent] : [])])
   // Why keyed by agent: a pick repaired to another agent must not carry the old one's surface.
-  const [quickAgentPick, setQuickAgentPick] = useState<
+  const [quickAgentPick, setQuickAgentPick] = usePolicyScopedQuickPick<
     Omit<NonNullable<ComposerModalData['recovery']>, 'note'>
-  >(modalData.recovery ?? { agent: null })
+  >(
+    modalData.recovery ?? { agent: null },
+    pluginComposerSelectionSignature(pluginComposerSelection.selection)
+  )
   const quickAgentSurface = quickAgentPick.agent === quickAgent ? quickAgentPick.surface : undefined
   const launchSelection = observation.selectionFor(quickAgent, quickAgentSurface)
   const manualPickerDraft =

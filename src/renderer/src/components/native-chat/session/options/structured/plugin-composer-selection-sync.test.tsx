@@ -136,6 +136,8 @@ describe('useNativeChatHarnessSwitch plugin composer sync', () => {
       model: 'gemini-2.5-pro',
       effort: 'medium'
     })
+    rerender({ pluginSelection: initialPolicy })
+    expect(result.current?.selectedAgent).toBe('codex')
   })
 
   it('enforces allowed agents in enforce mode and blocks disallowed manual picks', async () => {

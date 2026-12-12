@@ -1,4 +1,4 @@
-import { useMemo } from 'react'
+import { useCallback, useMemo, useState } from 'react'
 import {
   isTuiAgent,
   TUI_AGENT_CONFIG
@@ -21,6 +21,20 @@ export function useQuickPluginComposerSelection(
     selection,
     preferredAgent: selection?.agent && isTuiAgent(selection.agent) ? selection.agent : undefined
   }
+}
+
+export function usePolicyScopedQuickPick<T extends { draft?: AgentPickerDraft }>(
+  initial: T,
+  signature: string
+): readonly [T, (value: T) => void] {
+  const [state, setState] = useState(() => ({ value: initial, signature }))
+  const update = useCallback((value: T) => setState({ value, signature }), [signature])
+  if (state.signature !== signature) {
+    const value = { ...state.value, draft: undefined }
+    setState({ value, signature })
+    return [value, update]
+  }
+  return [state.value, update]
 }
 
 export function useQuickPluginPickerDraft(
