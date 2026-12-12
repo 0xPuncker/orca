@@ -64,7 +64,12 @@ export function collectPluginStatusBarItems(
         (plugin) =>
           plugin.pluginKey === key &&
           plugin.panels.some((panel) => panel.id === '0xrouter') &&
-          plugin.statusBarItems?.some((item) => item.id === 'status')
+          plugin.statusBarItems?.some((item) => {
+            const status = { ...item, ...overrides[plugin.pluginKey]?.[item.id] }
+            return (
+              item.id === 'status' && status.visible !== false && !!(status.text || status.icon)
+            )
+          })
       )
     )
     .find((plugin) => plugin !== undefined)

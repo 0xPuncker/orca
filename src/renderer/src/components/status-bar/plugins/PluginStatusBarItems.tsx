@@ -8,6 +8,7 @@ import {
   isRightSidebarAction,
   isRightSidebarActionUnavailable
 } from '@/lib/plugins/commands/plugin-command-right-sidebar-alias'
+import { canRevealRightSidebar } from '@/components/right-sidebar/visibility/right-sidebar-visibility'
 import { selectWorktreeCreationSurfaceShown } from '@/lib/workspace/creation/worktree-creation-surface'
 import { toast } from 'sonner'
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
@@ -123,14 +124,15 @@ function RightSidebarAliasStatusBarItem({
   action
 }: {
   item: ActivePluginStatusBarItem
-  action: string
+  action?: string
 }): React.JSX.Element {
-  const unavailableOnPage = useAppStore((state) =>
-    isRightSidebarActionUnavailable(action, {
+  const unavailableOnPage = useAppStore((state) => {
+    const layout = {
       activeView: state.activeView,
       creationLayoutActive: selectWorktreeCreationSurfaceShown(state)
-    })
-  )
+    }
+    return action ? isRightSidebarActionUnavailable(action, layout) : !canRevealRightSidebar(layout)
+  })
   return <PluginStatusBarItem item={item} unavailableOnPage={unavailableOnPage} />
 }
 
@@ -160,7 +162,7 @@ export function PluginStatusBarItems({
   const segments = visibleItems.map((item) => {
     const handler = item.command?.handler
     return item.panelTabKey ? (
-      <RightSidebarAliasStatusBarItem key={item.key} item={item} action="sidebar.search.toggle" />
+      <RightSidebarAliasStatusBarItem key={item.key} item={item} />
     ) : handler?.type === 'built-in' && isRightSidebarAction(handler.action) ? (
       <RightSidebarAliasStatusBarItem key={item.key} item={item} action={handler.action} />
     ) : (
