@@ -219,9 +219,8 @@ export function usePluginComposerSendGuard(
   }, [target, activeAgent])
   return useCallback(
     async (agent: string, explicitlyTargeted = false): Promise<() => boolean> => {
-      const contextMatches = () =>
-        JSON.stringify(latest.current.target) === expectedTarget &&
-        (explicitlyTargeted || latest.current.activeAgent === activeAgent)
+      const contextMatches = () => JSON.stringify(latest.current.target) === expectedTarget
+      const agentMatches = () => explicitlyTargeted || latest.current.activeAgent === activeAgent
       for (let attempt = 0; attempt < 3; attempt++) {
         const readSnapshot = window.api?.plugins?.composerSelectionState
         if (readSnapshot) {
@@ -270,14 +269,13 @@ export function usePluginComposerSendGuard(
         ) {
           continue
         }
-        const allowed =
-          selection?.mode !== 'enforce' ||
-          !selection.allow?.length ||
-          selection.allow.includes(agent)
+        const enforcing = selection?.mode === 'enforce' && !!selection.allow?.length
+        const allowed = !enforcing || (agentMatches() && selection?.allow?.includes(agent) === true)
         return () =>
           allowed &&
           alive.current &&
           contextMatches() &&
+          (!enforcing || agentMatches()) &&
           snapshot === usePluginComposerSelectionStore.getState().snapshot
       }
       return () => false

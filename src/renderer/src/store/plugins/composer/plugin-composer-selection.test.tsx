@@ -182,3 +182,23 @@ it('keeps an explicitly targeted send valid across an active-agent switch', asyn
   unmount()
   resetPluginComposerSelectionWatchForTests()
 })
+
+it('does not restrict an implicit send across an agent switch in advisory mode', async () => {
+  usePluginComposerSelectionStore.setState({
+    snapshot: {
+      version: 1,
+      hasResolverHook: false,
+      selections: { 'local.0xrouter': { one: { mode: 'observe', allow: ['codex'] } } }
+    }
+  })
+  const alive = { current: true }
+  const { result, rerender, unmount } = renderHook(
+    ({ activeAgent }) => usePluginComposerSendGuard({ workspaceId: 'one' }, activeAgent, alive),
+    { initialProps: { activeAgent: 'claude' } }
+  )
+  const previous = result.current
+  rerender({ activeAgent: 'codex' })
+  expect((await previous('claude', false))()).toBe(true)
+  unmount()
+  resetPluginComposerSelectionWatchForTests()
+})
