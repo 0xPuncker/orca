@@ -58,13 +58,18 @@ export function readClaudeRateLimitEventWindows(message: Record<string, unknown>
       typeof resetsAt === 'number' &&
       Number.isFinite(resetsAt) &&
       resetsAt * 1000 > Date.now()
-    const utilization = exhausted ? 1 : candidate?.utilization
+    const explicit =
+      typeof candidate?.utilization === 'number' &&
+      Number.isFinite(candidate.utilization) &&
+      candidate.utilization >= 0
+    const inferred = exhausted && candidate?.utilization === undefined
+    const utilization = explicit ? candidate.utilization : inferred ? 1 : undefined
     if (typeof utilization !== 'number' || !Number.isFinite(utilization) || utilization < 0) {
       return null
     }
-    const windowReset = exhausted ? resetsAt : candidate?.resetsAt
+    const windowReset = candidate?.resetsAt ?? (info.rateLimitType === name ? resetsAt : undefined)
     return {
-      ...(exhausted ? { nativeQuotaExhausted: true } : {}),
+      ...(inferred ? { nativeQuotaExhausted: true } : {}),
       used_percentage: Math.round(utilization * 10_000) / 100,
       ...(typeof windowReset === 'number' && Number.isFinite(windowReset) && windowReset > 0
         ? { resets_at: windowReset }
@@ -101,13 +106,6 @@ export async function guardClaudeQuotaReport(
       active = false
     },
     send: async (event: ClaudeStatusLineRateLimits): Promise<void> => {
-      const inferred = event.fiveHour?.nativeQuotaExhausted || event.sevenDay?.nativeQuotaExhausted
-      if (!inferred) {
-        if (active) {
-          report(event)
-        }
-        return
-      }
       const current = await readClaudeFileWitness(home)
       if (!active) {
         return

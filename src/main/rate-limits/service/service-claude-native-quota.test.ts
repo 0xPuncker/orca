@@ -37,6 +37,10 @@ class TestService extends RateLimitService {
   merge(fresh: ProviderRateLimits, previous: ProviderRateLimits): ProviderRateLimits {
     return this.applyStalePolicy(fresh, previous)
   }
+
+  seed(reading: ProviderRateLimits): void {
+    this.state = { ...this.state, claude: this.verified(reading) }
+  }
 }
 
 let fixtureHome = ''
@@ -188,6 +192,121 @@ it('reports only a named rejected quota with a future reset as exhausted', () =>
       overageStatus: 'allowed'
     })
   ).toBeNull()
+})
+
+it('keeps explicit utilization when a rejected event has no credential witness', async () => {
+  vi.useFakeTimers()
+  vi.setSystemTime(now)
+  rmSync(join(fixtureHome, '.credentials.json'))
+  const windows = readClaudeRateLimitEventWindows({
+    rate_limit_info: {
+      status: 'rejected',
+      rateLimitType: 'seven_day',
+      utilization: 0.72,
+      resetsAt: (now + 86400000) / 1000
+    }
+  })
+  expect(windows?.sevenDay).toEqual({
+    used_percentage: 72,
+    resets_at: (now + 86400000) / 1000
+  })
+  expect(
+    readClaudeRateLimitEventWindows({
+      rate_limit_info: {
+        status: 'rejected',
+        rateLimitType: 'seven_day',
+        resetsAt: (now + 86400000) / 1000,
+        unifiedWindows: {
+          seven_day: { utilization: 0.72, resetsAt: (now + 86400000) / 1000 }
+        }
+      }
+    })?.sevenDay
+  ).toEqual(windows?.sevenDay)
+  expect(
+    readClaudeRateLimitEventWindows({
+      rate_limit_info: {
+        status: 'rejected',
+        rateLimitType: 'seven_day',
+        resetsAt: (now + 86400000) / 1000,
+        unifiedWindows: { seven_day: { utilization: 0.72 } }
+      }
+    })?.sevenDay
+  ).toEqual(windows?.sevenDay)
+  const received: object[] = []
+  const service = new TestService()
+  try {
+    service.setProviderUsagePolicyResolver(() => 'enabled')
+    service.setupWitness(() => 1)
+    const report = service.bindClaudeRateLimits(fixtureHome, 'alice')
+    if (!report) {
+      throw new Error('Expected bound report')
+    }
+    const guard = await guardClaudeQuotaReport(fixtureHome, (event) => {
+      received.push(event)
+      report(event)
+    })
+    await guard.send({ ...windows!, configDir: fixtureHome })
+    expect(received).toEqual([{ ...windows, configDir: fixtureHome }])
+    expect((await service.getState()).claude?.weekly).toMatchObject({ usedPercent: 72 })
+  } finally {
+    service.stop()
+  }
+})
+
+it('preserves a witnessed weekly exhaustion and plan on a partial live report', async () => {
+  vi.useFakeTimers()
+  vi.setSystemTime(now)
+  const service = new TestService()
+  try {
+    service.setProviderUsagePolicyResolver(() => 'enabled')
+    service.setupWitness(() => 1)
+    fileWitness = await readClaudeFileWitness(fixtureHome)
+    if (!fileWitness) {
+      return
+    }
+    service.seed({
+      ...previous(),
+      planType: 'max',
+      usageMetadata: { readingAccount: account, authProvenance: 'profile:alice' }
+    })
+    const report = service.bindClaudeRateLimits(fixtureHome, 'alice')
+    if (!report) {
+      throw new Error('Expected bound report')
+    }
+    const guard = await guardClaudeQuotaReport(fixtureHome, report)
+    await guard.send({
+      configDir: fixtureHome,
+      fiveHour: null,
+      sevenDay: {
+        used_percentage: 100,
+        resets_at: (now + 86400000) / 1000,
+        nativeQuotaExhausted: true
+      }
+    })
+    await guard.send({
+      configDir: fixtureHome,
+      fiveHour: { used_percentage: 35, resets_at: (now + 3600000) / 1000 },
+      sevenDay: null
+    })
+    expect((await service.getState()).claude).toMatchObject({
+      session: { usedPercent: 35 },
+      weekly: { usedPercent: 100, nativeQuotaExhausted: true },
+      planType: 'max',
+      usageMetadata: { readingAccount: account }
+    })
+    writeFileSync(join(fixtureHome, '.credentials.json'), '{"synthetic":"replacement"}')
+    await guard.send({
+      configDir: fixtureHome,
+      fiveHour: { used_percentage: 40, resets_at: (now + 3600000) / 1000 },
+      sevenDay: null
+    })
+    const changed = (await service.getState()).claude
+    expect(changed?.session?.usedPercent).toBe(40)
+    expect(changed?.weekly).toBeNull()
+    expect(changed?.planType).toBeUndefined()
+  } finally {
+    service.stop()
+  }
 })
 
 it('routes native quota to its launch account and rejects a replaced credential', async () => {

@@ -3,6 +3,10 @@ import { readAgentSessionFailureFact } from '../../../shared/agent-session/failu
 import { createClaudeTranscriptImportPlan } from './claude-transcript-import-plan'
 import { createClaudeTranscriptItemReader } from './claude-transcript-item-reader'
 import { parseJournalHistoryMutations } from '../../native-chat/agent-session-journal/writing/journal-writer-step'
+import {
+  bindClaudeQuotaCut,
+  reportClaudeQuotaCut
+} from '../../native-chat/agent-session-wire/observations/structured-agent-session-claude-quota'
 
 const SESSION = 'orca-chat'
 const PROVIDER = '5b0c3a52-8f43-4d0e-9f7e-2f0a3c1d6e41'
@@ -45,9 +49,11 @@ afterEach(() => {
   vi.useRealTimers()
 })
 
-it('reads a limit row caught up after its reset against when it was written', async () => {
-  // Read back at 10am, after the 3am reset: "3am" is that morning's, not the next one.
-  vi.useFakeTimers({ now: Date.parse('2026-11-25T15:00:00.000Z'), toFake: ['Date'] })
+it.each([
+  ['after', '2026-11-25T15:00:00.000Z'],
+  ['before', '2026-11-25T07:45:00.000Z']
+])('reads a limit row caught up %s its reset without live evidence', async (_when, readAt) => {
+  vi.useFakeTimers({ now: Date.parse(readAt), toFake: ['Date'] })
   const items = await createClaudeTranscriptItemReader(
     { historyItems: async () => [], claudeHistoryPrompts: async () => [] },
     SESSION,
@@ -79,4 +85,16 @@ it('reads a limit row caught up after its reset against when it was written', as
     return fact?.kind === 'usageLimitReached' ? [fact.usageLimit] : []
   })
   expect(limits).toEqual([{ window: 'session', resetsAt: Date.parse('2026-11-25T08:00:00.000Z') }])
+  const report = vi.fn()
+  const release = bindClaudeQuotaCut(SESSION, 1, '/synthetic', report)
+  try {
+    reportClaudeQuotaCut(
+      SESSION,
+      { turnItemId: 'historical', chain: 0, fence: 1, turnEndedAt: Date.now(), ...limits[0] },
+      Date.now()
+    )
+    expect(report).not.toHaveBeenCalled()
+  } finally {
+    release()
+  }
 })

@@ -101,6 +101,8 @@ export type ClaudeUsageLimitEvidence = {
 export class ClaudeUsageLimits {
   private readonly rejected = new Map<string, number | null>()
 
+  constructor(private readonly mode: 'live' | 'history' = 'live') {}
+
   /** An open command's own set records which limits rejected it while it ran. */
   observe(message: Record<string, unknown>, at: number, attempt?: Set<string>): void {
     if (message.type === 'rate_limit_event') {
@@ -254,6 +256,7 @@ export class ClaudeUsageLimits {
     const cached = named?.resetsAt !== undefined ? null : this.limit(at)
     const limit = cached ? { ...line, ...cached } : (named ?? line ?? null)
     const explicit =
+      this.mode === 'live' &&
       line?.window &&
       line.resetsAt &&
       limit?.window === line.window &&
