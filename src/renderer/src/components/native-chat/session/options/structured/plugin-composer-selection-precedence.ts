@@ -75,10 +75,11 @@ export function resolvePluginComposerHarnessTarget(input: {
     }
   }
 
-  // If the user already had a persisted manual pick before policy arrived, keep it in observe mode
-  // only when the plugin did not explicitly name another agent, or when explicitly stamped above.
   const targetAgent = pluginSelection.agent
-  if (targetAgent && isStructuredAgentId(targetAgent) && targetAgent !== activeAgent) {
+  if (targetAgent === activeAgent) {
+    return { source: 'plugin', selection: undefined }
+  }
+  if (targetAgent && isStructuredAgentId(targetAgent)) {
     const options: Record<string, string> = {}
     if (pluginSelection.model) {
       options.model = pluginSelection.model
