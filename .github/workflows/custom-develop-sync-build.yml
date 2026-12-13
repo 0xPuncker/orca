@@ -1,13 +1,6 @@
 name: Develop sync and macOS build
-# Fork-only: rebase `develop` onto upstream main, build an unsigned macOS arm64 app
-# that installs beside the official one (ORCA_CUSTOM_BUILD=1), publish it as a release.
+# Manual package of the reviewed sidebar release commit. This job never writes a branch.
 on:
-  # Schedule and manual dispatch fire only once this file is on the default branch;
-  # until then a push to develop runs it.
-  push:
-    branches: [develop]
-  schedule:
-    - cron: '17 6 * * *'
   workflow_dispatch:
 
 permissions:
@@ -15,61 +8,26 @@ permissions:
 
 concurrency:
   group: develop-sync-build
-  # A newer push supersedes an older push build; scheduled and manual runs finish.
-  cancel-in-progress: ${{ github.event_name == 'push' }}
-
-env:
-  UPSTREAM_URL: https://github.com/stablyai/orca.git
-  BRANCH: develop
+  cancel-in-progress: false
 
 jobs:
   sync:
-    if: github.repository == '0xPuncker/orca'
+    if: github.repository == '0xPuncker/orca' && github.ref == 'refs/heads/0xPuncker/od311-package-c089438'
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     permissions:
-      contents: write
+      contents: read
     outputs:
-      sha: ${{ steps.rebase.outputs.sha }}
-      short: ${{ steps.rebase.outputs.short }}
-      upstream_version: ${{ steps.rebase.outputs.upstream_version }}
+      sha: c0894384993ab254eefed034b35d097ea5ab061f
+      short: c089438
+      upstream_version: '1.4.214'
     steps:
-      - name: Checkout develop
-        uses: actions/checkout@v6
-        with:
-          ref: ${{ env.BRANCH }}
-          fetch-depth: 0
-
-      - name: Rebase onto upstream main
-        id: rebase
-        shell: bash
+      - name: Verify the reviewed sidebar release commit
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          git remote add upstream "$UPSTREAM_URL"
-          git fetch --no-tags upstream main
-          before="$(git rev-parse HEAD)"
-          if git merge-base --is-ancestor upstream/main HEAD; then
-            echo "develop already contains upstream/main; nothing to rebase."
-          else
-            git config user.name 'github-actions[bot]'
-            git config user.email '41898299+github-actions[bot]@users.noreply.github.com'
-            # Never auto-resolve: a conflict needs a human rebase of the custom commits.
-            if ! git rebase upstream/main; then
-              git diff --name-only --diff-filter=U | sed 's/^/::error::Rebase conflict in /'
-              git rebase --abort
-              echo "::error::develop no longer rebases cleanly onto upstream main; rebase it by hand."
-              exit 1
-            fi
-            # GITHUB_TOKEN cannot push commits that change .github/workflows; such pushes fail here.
-            git push --force-with-lease="$BRANCH:$before" origin "HEAD:$BRANCH"
-          fi
-          echo "Custom commits on top of upstream main:"
-          git log --oneline upstream/main..HEAD
-          {
-            echo "sha=$(git rev-parse HEAD)"
-            echo "short=$(git rev-parse --short=7 HEAD)"
-            echo "upstream_version=$(git show upstream/main:package.json | node -p 'JSON.parse(require("fs").readFileSync(0, "utf8")).version')"
-          } >>"$GITHUB_OUTPUT"
+          test "$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/0xPuncker/od311-release" --jq .object.sha)" = "c0894384993ab254eefed034b35d097ea5ab061f"
 
   build-mac:
     needs: sync
@@ -212,9 +170,10 @@ jobs:
         run: |
           set -euo pipefail
           if gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
-            gh release upload "$TAG" "$ASSET" --repo "$GITHUB_REPOSITORY" --clobber
+            echo "::error::Release already exists"
+            exit 1
           else
-            notes="Unsigned macOS arm64 build of \`develop\` at $SHA (the tag itself sits on the default branch). Installs as \"Orca Dev\" beside Orca, with its own profile and no auto-update. First launch: \`xattr -dr com.apple.quarantine \"/Applications/Orca Dev.app\"\`."
+            notes="Pinned bots stay visible under Hide all, Hide sleeping and Hide paused. This sidebar-only release builds on f6a37d4 and excludes the Claude quota changes and later develop merges. Ad hoc signed macOS arm64 build at $SHA (the tag itself sits on the default branch). Installs as \"Orca Dev\" beside Orca, with its own profile and no auto-update. First launch: \`xattr -dr com.apple.quarantine \"/Applications/Orca Dev.app\"\`."
             # GITHUB_TOKEN may not tag a commit whose diff from the default branch touches workflows,
             # so the tag sits on the default branch; the notes name the commit that was built.
             gh release create "$TAG" "$ASSET" --repo "$GITHUB_REPOSITORY" --target "$DEFAULT_BRANCH" \
