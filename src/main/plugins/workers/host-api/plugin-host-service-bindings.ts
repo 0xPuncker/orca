@@ -2,6 +2,7 @@ import { PLUGIN_WORKSPACE_TERMINAL_LIMIT } from '../../../../shared/plugins/work
 import type { PluginHostServices, PluginDesktopFrameServices } from './plugin-host-method-bindings'
 import type { PluginPanelBridgeServices } from './plugin-host-panel-method-bindings'
 import type { PluginStatusBarState } from '../../status-bar/plugin-status-bar-state'
+import type { PluginComposerSelectionState } from '../../composer/plugin-composer-selection-state'
 import type { PluginRuntimeRpc } from './plugin-host-runtime-call'
 import type { PluginHostRendererActions } from '../../view/plugin-host-renderer-actions'
 import {
@@ -60,6 +61,7 @@ export function bindPluginHostServices(input: {
   /** The calling plugin's `contributes.settings`: defaults and value checks. */
   declaredSettings?: readonly PluginSettingContribution[]
   statusBar?: PluginStatusBarState | null
+  composerSelection?: PluginComposerSelectionState | null
   appearance?: PluginAppearanceService | null
   editorTypography?: PluginEditorTypographySource | null
   /** Ids of the calling plugin's `contributes.statusBarItems`, and its install's revision. */
@@ -76,6 +78,9 @@ export function bindPluginHostServices(input: {
     panels: input.panels ?? null,
     statusBar: input.statusBar
       ? statusBarServices(input.statusBar, input.declaredStatusBarItemIds, input.statusBarRevision)
+      : null,
+    composer: input.composerSelection
+      ? composerServices(input.composerSelection, input.statusBarRevision)
       : null,
     runtimeRpc: delegate.callRuntime ?? null,
     renderer: input.renderer ?? null,
@@ -158,6 +163,23 @@ function statusBarServices(
       }
       state.update(pluginKey, revision, itemId, patch)
       return true
+    }
+  }
+}
+
+function composerServices(
+  state: PluginComposerSelectionState,
+  revision = ''
+): NonNullable<PluginHostServices['composer']> {
+  return {
+    setSelection: (pluginKey, workspaceId, patch) => {
+      state.setSelection(pluginKey, revision, workspaceId, patch)
+    },
+    clearSelection: (pluginKey, workspaceId) => {
+      state.clearSelection(pluginKey, revision, workspaceId)
+    },
+    refresh: () => {
+      state.refresh()
     }
   }
 }

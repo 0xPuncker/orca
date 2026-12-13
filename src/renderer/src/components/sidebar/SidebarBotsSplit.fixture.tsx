@@ -16,6 +16,7 @@ import SidebarHeader from './chrome/SidebarHeader'
 import { BOTS_GROUP_KEY } from '../../../../shared/sidebar-list/sections/group-keys'
 import { getDefaultSettings } from '../../../../shared/orca-profiles/constants'
 import { useBotsEnabled } from '@/lib/bot-catalog'
+import { DEFAULT_BOT_SIDEBAR_VIEW } from '../../../../shared/bots/bot-sidebar-view'
 
 function bot(id: string, name: string, mascot: BotMascotId, sidebarOrder: number): Bot {
   return {
@@ -203,3 +204,25 @@ export const onboardingCard = onboarding({ skipped: false })
 /** Skipped: bots are off, so no Bots section at all and Projects at the top. */
 export const onboardingSkipped = onboarding({ skipped: true })
 export const onboardingSkippedNarrow = onboarding({ skipped: true, width: 220 })
+
+export const pinnedUnderHideAll = defineFixture({
+  width: 300,
+  store: {
+    sidebarBotsHeight: 170,
+    botSidebarView: { ...DEFAULT_BOT_SIDEBAR_VIEW, hideAllBots: true, pinnedIds: ['local/triage'] },
+    folderWorkspaces: BOTS.map((owner) =>
+      makeFolderWorkspace({
+        id: owner.folderWorkspaceId,
+        projectGroupId: 'bots',
+        name: owner.name,
+        folderPath: `/home/me/.orca/bots/${owner.folder}`
+      })
+    )
+  },
+  setup: () => stubBots(BOTS),
+  render: () => (
+    <ConfirmationDialogProvider>
+      <SidebarFrame />
+    </ConfirmationDialogProvider>
+  )
+})

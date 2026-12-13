@@ -134,11 +134,14 @@ export function createClaudeTranscriptImportPlan(input: {
     publish: () => {},
     tryPublish: () => ({ accepted: true })
   }
-  const translator = createClaudeJournalTranslator({
-    sink,
-    fallbackIdPrefix: `history:${input.providerSessionId}`,
-    ...(input.externalAuth ? { externalAuth: input.externalAuth } : {})
-  })
+  const translator = createClaudeJournalTranslator(
+    {
+      sink,
+      fallbackIdPrefix: `history:${input.providerSessionId}`,
+      ...(input.externalAuth ? { externalAuth: input.externalAuth } : {})
+    },
+    'history'
+  )
   const idle = (observedAt = workAt) => {
     workAt = observedAt
     idleClaudeJournalTurn(translator, input.sessionId, input.providerSessionId, observedAt)

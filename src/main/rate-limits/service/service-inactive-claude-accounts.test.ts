@@ -1,8 +1,15 @@
-import { afterEach, expect, it, vi } from 'vitest'
+import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import type { GlobalSettings } from '../../../shared/settings/global-settings-types'
+import { providerLiveUsageAccounts } from '../../providers/accounts/provider-live-usage-accounts'
+import { getDefaultSettings } from '../../../shared/orca-profiles/constants'
+import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { OAuthUsageError } from '../providers/claude/claude-oauth-usage-error'
 import { fetchClaudeOAuthUsage } from '../providers/claude/claude-oauth-usage-request'
 import { RateLimitService } from './rate-limit-service'
 
+const fixture = vi.hoisted(() => ({ root: '' }))
 const credentials = vi.hoisted(() => ({
   token: 'expired-token',
   expiresAt: Date.parse('2026-11-28T11:00:00Z')
@@ -22,10 +29,13 @@ vi.mock('../providers/claude/claude-oauth-usage-request', () => ({
 }))
 vi.mock('../../claude-accounts/profiles/routing/claude-profile-installed-router', () => ({
   getClaudeProfileRouter: () => ({
+    systemDefaultHome: () => join(fixture.root, 'system'),
+    accountHome: (id: string) => join(fixture.root, id),
     accountUsagePreparation: (id: string) => ({
-      configDir: `/accounts/${id}`,
-      envPatch: { CLAUDE_CONFIG_DIR: `/accounts/${id}` },
-      provenance: 'managed'
+      configDir: join(fixture.root, id),
+      envPatch: { CLAUDE_CONFIG_DIR: join(fixture.root, id) },
+      provenance: 'managed',
+      readingAccount: { accountId: id, runtime: 'host', wslDistro: null }
     })
   }),
   getClaudeWslProfileRouter: () => null
@@ -39,8 +49,18 @@ vi.mock('../../zcode/zcode-plan-api-key-store', () => ({ hasZcodePlanApiKey: asy
 
 const start = Date.parse('2026-11-28T12:00:00Z')
 
+beforeEach(() => {
+  fixture.root = mkdtempSync(join(tmpdir(), 'orca-quota-accounts-'))
+  for (const id of ['alice', 'bob', 'idle', 'system']) {
+    const home = join(fixture.root, id)
+    mkdirSync(home)
+    writeFileSync(join(home, '.credentials.json'), '{}')
+  }
+})
+
 afterEach(() => {
   vi.useRealTimers()
+  rmSync(fixture.root, { recursive: true, force: true })
   vi.mocked(fetchClaudeOAuthUsage).mockReset()
   credentials.token = 'expired-token'
   credentials.expiresAt = Date.parse('2026-11-28T11:00:00Z')
@@ -172,4 +192,200 @@ it('forces retry past retryAtMs holds and coalesces concurrent forced refreshes'
   expect(
     (await service.getState()).inactiveClaudeAccounts[0]?.rateLimits?.session?.usedPercent
   ).toBe(25)
+})
+
+it('keeps independent account witnesses and discards a result when its credential changes in flight', async () => {
+  vi.useFakeTimers()
+  vi.setSystemTime(start)
+  const arrived = Promise.withResolvers<void>()
+  const pending = Promise.withResolvers<Awaited<ReturnType<typeof fetchClaudeOAuthUsage>>>()
+  const usage = () => ({
+    provider: 'claude' as const,
+    session: null,
+    weekly: {
+      usedPercent: 100,
+      windowMinutes: 10080,
+      resetsAt: start + 5 * 86400000,
+      resetDescription: null,
+      oauthQuotaExhausted: true
+    },
+    updatedAt: start,
+    status: 'ok' as const,
+    error: null
+  })
+  vi.mocked(fetchClaudeOAuthUsage).mockImplementation(async (_token, _signal, proxy) => {
+    if (proxy?.configDir === join(fixture.root, 'alice')) {
+      arrived.resolve()
+      return pending.promise
+    }
+    return usage()
+  })
+  let aliceRevision = 1
+  const account = (id: string) => ({
+    account: { accountId: id, runtime: 'host' as const, wslDistro: null },
+    selectedOnHost: false,
+    credentialRevision: id === 'alice' ? aliceRevision : 1
+  })
+  const resolver = Object.assign(
+    (_provider: 'claude' | 'codex', home: string) => {
+      const id = home.slice(fixture.root.length + 1)
+      return id === 'alice' || id === 'bob' ? account(id) : undefined
+    },
+    {
+      forAccount: (_provider: 'claude' | 'codex', id: string) =>
+        id === 'alice' || id === 'bob' ? account(id) : undefined
+    }
+  )
+  const service = new RateLimitService()
+  try {
+    service.setProviderUsagePolicyResolver(() => 'enabled')
+    service.setLiveUsageAccountResolver(resolver)
+    service.setInactiveClaudeAccountsResolver(() => [{ id: 'alice' }, { id: 'bob' }])
+    const running = service.fetchInactiveClaudeAccountsOnOpen(false, true)
+    await arrived.promise
+    aliceRevision++
+    pending.resolve(usage())
+    await running
+    const first = (await service.getState()).inactiveClaudeAccounts
+    expect(first.find((row) => row.accountId === 'alice')).toBeUndefined()
+    expect(first.find((row) => row.accountId === 'bob')?.rateLimits?.weekly?.usedPercent).toBe(100)
+    vi.mocked(fetchClaudeOAuthUsage).mockRejectedValue(new OAuthUsageError('429', 429, false))
+    vi.setSystemTime(start + 25 * 3600000)
+    await service.fetchInactiveClaudeAccountsOnOpen(false, true)
+    await service.fetchInactiveClaudeAccountsOnOpen(false, true)
+    const second = (await service.getState()).inactiveClaudeAccounts
+    expect(second.find((row) => row.accountId === 'bob')?.rateLimits?.weekly?.usedPercent).toBe(100)
+    expect(second.find((row) => row.accountId === 'alice')?.rateLimits?.weekly).toBeNull()
+  } finally {
+    service.stop()
+  }
+})
+
+it('changes the managed-account witness on sign-out without affecting another account', () => {
+  const makeAccount = (id: string) => ({
+    id,
+    email: `${id}@example.test`,
+    managedAuthPath: join(fixture.root, id),
+    authMethod: 'subscription-oauth' as const,
+    createdAt: 1,
+    updatedAt: 1,
+    lastAuthenticatedAt: 1
+  })
+  let settings: GlobalSettings = {
+    ...getDefaultSettings('/fixture'),
+    claudeManagedAccounts: [makeAccount('alice'), makeAccount('bob')]
+  }
+  const resolver = providerLiveUsageAccounts(() => settings)
+  const alice = resolver.forAccount?.('claude', 'alice')
+  const bob = resolver.forAccount?.('claude', 'bob')
+  expect(alice?.account.accountId).toBe('alice')
+  expect(bob?.account.accountId).toBe('bob')
+  settings = {
+    ...settings,
+    claudeManagedAccounts: [
+      { ...settings.claudeManagedAccounts[0]!, signedOutAt: start },
+      settings.claudeManagedAccounts[1]!
+    ]
+  }
+  expect(resolver.forAccount?.('claude', 'alice')?.credentialRevision).not.toBe(
+    alice?.credentialRevision
+  )
+  expect(resolver.forAccount?.('claude', 'bob')?.credentialRevision).toBe(bob?.credentialRevision)
+})
+
+it('isolates two concurrent switch checks when one credential is replaced', async () => {
+  vi.useFakeTimers()
+  vi.setSystemTime(start)
+  const arrived = { alice: Promise.withResolvers<void>(), bob: Promise.withResolvers<void>() }
+  const pending = {
+    alice: Promise.withResolvers<Awaited<ReturnType<typeof fetchClaudeOAuthUsage>>>(),
+    bob: Promise.withResolvers<Awaited<ReturnType<typeof fetchClaudeOAuthUsage>>>()
+  }
+  vi.mocked(fetchClaudeOAuthUsage).mockImplementation(async (_token, _signal, proxy) => {
+    const id = proxy?.configDir === join(fixture.root, 'alice') ? 'alice' : 'bob'
+    arrived[id].resolve()
+    return pending[id].promise
+  })
+  let aliceRevision = 1
+  const account = (id: string) => ({
+    account: { accountId: id, runtime: 'host' as const, wslDistro: null },
+    selectedOnHost: false,
+    credentialRevision: id === 'alice' ? aliceRevision : 1
+  })
+  const resolver = Object.assign(
+    (_provider: 'claude' | 'codex', home: string) => {
+      const id = home.slice(fixture.root.length + 1)
+      return id === 'alice' || id === 'bob' ? account(id) : undefined
+    },
+    { forAccount: (_provider: 'claude' | 'codex', id: string) => account(id) }
+  )
+  const service = new RateLimitService()
+  try {
+    service.setProviderUsagePolicyResolver(() => 'enabled')
+    service.setLiveUsageAccountResolver(resolver)
+    service.setInactiveClaudeAccountsResolver(() => [{ id: 'alice' }, { id: 'bob' }])
+    const alice = service.verifyAccountForSwitch('claude', 'alice')
+    const bob = service.verifyAccountForSwitch('claude', 'bob')
+    await Promise.all([arrived.alice.promise, arrived.bob.promise])
+    aliceRevision++
+    const usage = {
+      provider: 'claude' as const,
+      session: null,
+      weekly: null,
+      updatedAt: start,
+      status: 'ok' as const,
+      error: null
+    }
+    pending.alice.resolve(usage)
+    pending.bob.resolve(usage)
+    expect((await alice).kind).toBe('unchecked')
+    expect((await bob).kind).toBe('ok')
+  } finally {
+    service.stop()
+  }
+})
+
+it('drops only the replaced file-backed account while another remains unchanged', async () => {
+  vi.useFakeTimers()
+  vi.setSystemTime(start)
+  const usage = {
+    provider: 'claude' as const,
+    session: null,
+    weekly: {
+      usedPercent: 100,
+      windowMinutes: 10080,
+      resetsAt: start + 5 * 86400000,
+      resetDescription: null,
+      oauthQuotaExhausted: true
+    },
+    updatedAt: start,
+    status: 'ok' as const,
+    error: null
+  }
+  vi.mocked(fetchClaudeOAuthUsage).mockResolvedValue(usage)
+  const account = (id: string) => ({
+    account: { accountId: id, runtime: 'host' as const, wslDistro: null },
+    selectedOnHost: false,
+    credentialRevision: 1
+  })
+  const resolver = Object.assign(
+    (_provider: 'claude' | 'codex', home: string) => account(home.slice(fixture.root.length + 1)),
+    { forAccount: (_provider: 'claude' | 'codex', id: string) => account(id) }
+  )
+  const service = new RateLimitService()
+  try {
+    service.setProviderUsagePolicyResolver(() => 'enabled')
+    service.setLiveUsageAccountResolver(resolver)
+    service.setInactiveClaudeAccountsResolver(() => [{ id: 'alice' }, { id: 'bob' }])
+    await service.fetchInactiveClaudeAccountsOnOpen(false, true)
+    writeFileSync(join(fixture.root, 'alice', '.credentials.json'), '{"synthetic":true}')
+    vi.mocked(fetchClaudeOAuthUsage).mockRejectedValue(new OAuthUsageError('429', 429, false))
+    vi.setSystemTime(start + 25 * 3600000)
+    await service.fetchInactiveClaudeAccountsOnOpen(false, true)
+    const rows = (await service.getState()).inactiveClaudeAccounts
+    expect(rows.find((row) => row.accountId === 'alice')?.rateLimits?.weekly).toBeNull()
+    expect(rows.find((row) => row.accountId === 'bob')?.rateLimits?.weekly?.usedPercent).toBe(100)
+  } finally {
+    service.stop()
+  }
 })

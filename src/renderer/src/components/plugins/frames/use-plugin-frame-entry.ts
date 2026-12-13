@@ -42,6 +42,17 @@ export function usePluginFrameEntry(
     let revision = 0
     // Why: refresh events start overlapping reads; only the newest may set the entry.
     let latestRead = 0
+    let statusSession: string | null = null
+    const closeStatusSession = (token: string | null): void => {
+      if (
+        token &&
+        surface === 'panel' &&
+        contributionId === '0xrouter-status' &&
+        ['0xpuncker.0xrouter', 'local.0xrouter'].includes(pluginKey)
+      ) {
+        void window.api?.plugins?.closeRouterStatusPanel?.(token).catch(() => undefined)
+      }
+    }
     setEntry({ status: 'loading' })
     const pluginsApi = window.api?.plugins
     if (!pluginsApi) {
@@ -49,6 +60,8 @@ export function usePluginFrameEntry(
       return
     }
     const fail = (): void => {
+      closeStatusSession(statusSession)
+      statusSession = null
       currentHtml = null
       setEntry({ status: 'error' })
     }
@@ -67,16 +80,28 @@ export function usePluginFrameEntry(
       pending
         .then((result) => {
           if (cancelled || readId !== latestRead) {
+            if (result?.sessionToken !== statusSession) {
+              closeStatusSession(result?.sessionToken ?? null)
+            }
             return
           }
           if (!result) {
             fail()
             return
           }
+          const statusRotated =
+            surface === 'panel' &&
+            contributionId === '0xrouter-status' &&
+            ['0xpuncker.0xrouter', 'local.0xrouter'].includes(pluginKey) &&
+            statusSession !== result.sessionToken
+          if (statusSession !== result.sessionToken) {
+            closeStatusSession(statusSession)
+          }
+          statusSession = result.sessionToken
           notePluginFrameIsolation(result.guest !== undefined)
           // Why the guest URL too: it is the document a guest loads, so a new one must remount.
           const identity = `${result.guest?.url ?? ''}\0${result.html}`
-          const changed = identity !== currentHtml
+          const changed = identity !== currentHtml || statusRotated
           if (changed) {
             currentHtml = identity
             revision += 1
@@ -120,6 +145,7 @@ export function usePluginFrameEntry(
     const unsubscribe = pluginsApi.onChanged ? pluginsApi.onChanged(load) : null
     return () => {
       cancelled = true
+      closeStatusSession(statusSession)
       unsubscribe?.()
     }
   }, [surface, pluginKey, contributionId])

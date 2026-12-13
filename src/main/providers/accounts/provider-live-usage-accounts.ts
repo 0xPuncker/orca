@@ -5,19 +5,25 @@ import {
   getSystemCodexHomePath,
   resolveOrcaManagedCodexHomePath
 } from '../../codex/configuration/homes/codex-home-paths'
-import { isAbsolute, normalize } from 'node:path'
+import { isAbsolute, normalize, join, resolve } from 'node:path'
+import { lstat, realpath } from 'node:fs/promises'
 import type { UsageReadingAccount } from '../../../shared/agent-usage/rate-limits/rate-limit-types'
 import { normalizeRuntimePathForComparison } from '../../../shared/file-access/cross-platform-path'
 import { parseWslUncPath } from '../../../shared/file-access/wsl-paths'
 import type { GlobalSettings } from '../../../shared/settings/global-settings-types'
 
 export type LiveUsageProvider = 'claude' | 'codex'
-export type LiveUsageAccountResolver = (
+export type LiveUsageAccount = {
+  account: UsageReadingAccount
+  selectedOnHost: boolean
+  credentialRevision: number | string
+}
+export type LiveUsageAccountResolver = ((
   provider: LiveUsageProvider,
   home: string
-) =>
-  | { account: UsageReadingAccount; selectedOnHost: boolean; credentialRevision: number | string }
-  | undefined
+) => LiveUsageAccount | undefined) & {
+  forAccount?: (provider: LiveUsageProvider, accountId: string) => LiveUsageAccount | undefined
+}
 
 type IndexedAccount = { id: string | null; credentialRevision: number | string }
 
@@ -52,7 +58,7 @@ export function providerLiveUsageAccounts(
       index.set(key, index.has(key) ? undefined : { id, credentialRevision })
     }
   }
-  return (provider, home) => {
+  const resolve: LiveUsageAccountResolver = (provider, home) => {
     const current = readSettings()
     const currentRouter = getClaudeProfileRouter()
     if (settings !== current || router !== currentRouter) {
@@ -72,6 +78,7 @@ export function providerLiveUsageAccounts(
                   account.id,
                   JSON.stringify([
                     account.lastAuthenticatedAt,
+                    account.signedOutAt,
                     account.email,
                     account.organizationUuid,
                     account.organizationName
@@ -119,4 +126,76 @@ export function providerLiveUsageAccounts(
     }
     return undefined
   }
+  resolve.forAccount = (provider, accountId) => {
+    resolve(provider, '')
+    const matches = [...homes[provider]].filter(([, value]) => value?.id === accountId)
+    return matches.length === 1 ? resolve(provider, matches[0]![0]) : undefined
+  }
+  return resolve
+}
+
+type ClaudeFileWitness = {
+  dev: bigint
+  ino: bigint
+  size: bigint
+  mtimeNs: bigint
+  ctimeNs: bigint
+}
+const claudeFileWitnesses = new WeakMap<object, ClaudeFileWitness>()
+
+export async function readClaudeFileWitness(
+  home: string | null | undefined
+): Promise<ClaudeFileWitness | undefined> {
+  if (!home || process.platform === 'darwin' || !liveUsageHomeKey(home)) {
+    return undefined
+  }
+  try {
+    if (
+      normalizeRuntimePathForComparison(await realpath(home)) !==
+      normalizeRuntimePathForComparison(resolve(home))
+    ) {
+      return undefined
+    }
+    const info = await lstat(join(home, '.credentials.json'), { bigint: true })
+    if (!info.isFile() || info.isSymbolicLink() || info.ino === 0n || info.nlink !== 1n) {
+      return undefined
+    }
+    return {
+      dev: info.dev,
+      ino: info.ino,
+      size: info.size,
+      mtimeNs: info.mtimeNs,
+      ctimeNs: info.ctimeNs
+    }
+  } catch {
+    return undefined
+  }
+}
+
+export function sameClaudeFileWitness(
+  a: ClaudeFileWitness | undefined,
+  b: ClaudeFileWitness | undefined
+): boolean {
+  return (
+    !!a &&
+    !!b &&
+    a.dev === b.dev &&
+    a.ino === b.ino &&
+    a.size === b.size &&
+    a.mtimeNs === b.mtimeNs &&
+    a.ctimeNs === b.ctimeNs
+  )
+}
+
+export function rememberClaudeFileWitness(
+  target: object,
+  witness: ClaudeFileWitness | undefined
+): void {
+  if (witness) {
+    claudeFileWitnesses.set(target, witness)
+  }
+}
+
+export function claudeFileWitnessOf(target: object): ClaudeFileWitness | undefined {
+  return claudeFileWitnesses.get(target)
 }

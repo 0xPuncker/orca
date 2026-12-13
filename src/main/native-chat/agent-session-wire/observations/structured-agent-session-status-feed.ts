@@ -1,9 +1,8 @@
+import { forgetClaudeQuotaCut, reportClaudeQuotaCut } from './structured-agent-session-claude-quota'
 import type { AgentSessionStatusSummary } from '../../../../shared/agent-session/agent-session-wire'
 import { createSavedStructuredStatusGroup } from './structured-agent-session-saved-status'
 import type { AgentChildWorkEvidence } from '../../../../shared/agent-status/child-work/agent-status-child-work-evidence'
 import type { AgentChildWorkView } from '../../../../shared/agent-status/child-work/agent-status-child-work-view'
-import type { AgentSessionJournal } from '../../agent-session-journal/journal-store'
-import type { SqlAgentSessionJournal } from '../../agent-session-journal/journal-sql-store'
 import { createStructuredAgentSessionStatusReader } from './structured-agent-session-status-reader'
 import { StructuredAgentSessionStatusSubscriptions } from './structured-agent-session-status-subscriptions'
 import {
@@ -83,6 +82,7 @@ export class StructuredAgentSessionStatusFeed {
 
   /** Revoke live ownership and remove sink children; with no tab left, its row goes too. */
   close(sessionId: string): void {
+    forgetClaudeQuotaCut(sessionId)
     this.publishQueue.cancel(sessionId)
     this.revokeLive(sessionId)
     this.forget(sessionId)
@@ -173,12 +173,9 @@ export class StructuredAgentSessionStatusFeed {
   )
 
   publish(
-    sessionId: string,
-    journal?: AgentSessionJournal | SqlAgentSessionJournal,
-    options?: { replay?: boolean },
-    observed?: StatusProjectionObserver
+    ...args: Parameters<StructuredAgentSessionStatusPublishQueue['publish']>
   ): void | Promise<void> {
-    return this.publishQueue.publish(sessionId, journal, options, observed)
+    return this.publishQueue.publish(...args)
   }
 
   private publishProjection(
@@ -188,6 +185,9 @@ export class StructuredAgentSessionStatusFeed {
     options?: { replay?: boolean }
   ): void {
     const record = this.deps.getConversation(sessionId)
+    if (!options?.replay && session.params.provider === 'claude') {
+      reportClaudeQuotaCut(sessionId, projection.usageLimitCut, this.deps.now())
+    }
     this.retireSettledChildrenOnNewTurn(sessionId, session, projection.acceptedSendKey)
     const switchHold = this.deps.switchHoldsEnd?.(sessionId, projection.usageLimitCut) ?? false
     const pendingSwitch = switchHold !== false && switchHold !== 'moved'

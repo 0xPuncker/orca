@@ -16,13 +16,17 @@ import {
   type StructuredAgentSessionSent
 } from './structured-agent-session-send-runtime'
 
-async function attempt(entry: StructuredAgentSessionPendingSend): Promise<void> {
+async function attempt(
+  entry: StructuredAgentSessionPendingSend,
+  canIssue?: () => Promise<() => boolean>
+): Promise<void> {
   const runtime = runtimes.get(entry.clientMessageId)
   if (!runtime) {
     return
   }
   const outcome = await attemptStructuredAgentSessionSend({
     entry,
+    canIssue,
     target: runtime.target,
     reconcile: runtime.activity.settle,
     beforeIssue: () => {
@@ -53,9 +57,10 @@ async function attempt(entry: StructuredAgentSessionPendingSend): Promise<void> 
 
 export function dispatchStructuredAgentSessionSend(
   entry: StructuredAgentSessionPendingSend,
-  target: RuntimeClientTarget
+  target: RuntimeClientTarget,
+  canIssue?: () => Promise<() => boolean>
 ): StructuredAgentSessionSent {
   const sent = beginSend(entry, target)
-  void attempt(entry)
+  void attempt(entry, canIssue)
   return sent
 }

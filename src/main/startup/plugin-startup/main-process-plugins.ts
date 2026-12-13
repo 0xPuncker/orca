@@ -37,6 +37,7 @@ import type { DesktopCore } from '../../core-desktop/desktop-core'
 import type { Store } from '../../persistence/loading-store/store'
 import { isWorkspaceBoardAvailable } from '../../../shared/settings/workspace-board-availability'
 import { PluginStatusBarState } from '../../plugins/status-bar/plugin-status-bar-state'
+import { PluginComposerSelectionState } from '../../plugins/composer/plugin-composer-selection-state'
 import { createDesktopPluginAppearance } from '../../plugins/appearance/desktop-plugin-appearance'
 import { bindPluginEditorTypography } from '../../plugins/appearance/plugin-editor-typography'
 import { bindDesktopPluginNotices } from './desktop-plugin-notices'
@@ -138,6 +139,7 @@ export async function initializeMainProcessPlugins(core: DesktopCore, store: Sto
     hostEntryPath: resolvePluginHostEntryPath(app.getAppPath(), app.isPackaged),
     getDesktopFrameServices: getPluginDesktopFrameServices,
     statusBar: new PluginStatusBarState(),
+    composerSelection: new PluginComposerSelectionState(),
     appearance: createDesktopPluginAppearance(store, () => core.pluginService),
     editorTypography: bindPluginEditorTypography(store, () => core.pluginService),
     bundledPluginRoot

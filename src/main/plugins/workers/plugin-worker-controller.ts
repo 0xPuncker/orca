@@ -176,6 +176,7 @@ export class PluginWorkerController {
     this.activationErrors.delete(pluginKey)
     this.bumpStopToken(pluginKey)
     await this.manager.deactivate(pluginKey)
+    this.options.onStateChanged(pluginKey)
   }
 
   private bumpStopToken(pluginKey: string): void {

@@ -1,4 +1,5 @@
 import { randomBytes } from 'node:crypto'
+import { isRouterStatusPanel } from '../router-status-panel'
 
 export type PluginPanelSessionBinding = {
   pluginKey: string
@@ -39,9 +40,11 @@ export class PluginPanelSessions {
   constructor(private readonly onClosed: (publicId: string) => void = () => undefined) {}
 
   issue(ownerKey: string, binding: PluginPanelSessionBinding): string {
+    const fresh =
+      binding.surface === 'panel' && isRouterStatusPanel(binding.pluginKey, binding.contributionId)
     const key = bindingKey(ownerKey, binding)
     const existing = this.tokensByBinding.get(key)
-    if (existing) {
+    if (existing && !fresh) {
       return existing
     }
     while (this.sessions.size >= MAX_PANEL_SESSIONS) {
@@ -56,7 +59,9 @@ export class PluginPanelSessions {
     const token = randomBytes(32).toString('base64url')
     const session = { ownerKey, ...binding, publicId: randomBytes(9).toString('base64url') }
     this.sessions.set(token, session)
-    this.tokensByBinding.set(key, token)
+    if (!fresh) {
+      this.tokensByBinding.set(key, token)
+    }
     return token
   }
 
@@ -102,7 +107,10 @@ export class PluginPanelSessions {
 
   private delete(token: string, session: PluginPanelSession): void {
     this.sessions.delete(token)
-    this.tokensByBinding.delete(bindingKey(session.ownerKey, session))
+    const key = bindingKey(session.ownerKey, session)
+    if (this.tokensByBinding.get(key) === token) {
+      this.tokensByBinding.delete(key)
+    }
     this.onClosed(session.publicId)
   }
 }

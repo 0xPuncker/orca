@@ -38,6 +38,7 @@ export type StructuredAgentSessionAttachmentPreparation = (
 
 export type StructuredAgentSessionSendInput = {
   sessionId: string
+  canIssue?: () => Promise<() => boolean>
   prepareAttachments?: StructuredAgentSessionAttachmentPreparation
   text: string
   attachments?: readonly StructuredAgentSessionAttachment[]
@@ -67,6 +68,7 @@ export type StructuredAgentSessionSendInput = {
 
 export type StructuredAgentSessionSendRequest = Pick<
   StructuredAgentSessionSendInput,
+  | 'canIssue'
   | 'callerKeepsText'
   | 'usageLimitContinuationOfTurnItemId'
   | 'skills'

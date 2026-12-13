@@ -14,7 +14,8 @@ import {
 // The bots on this computer, each homed in a folder workspace of the hidden Bots project group.
 import { BOT_IMPORT_REPLY_FILE } from '../../shared/bots/bot-import'
 import { join } from 'node:path'
-import { BOT_AVATAR_FILE, type BotPictureRevision, isUploadAvatar } from '../../shared/bot-avatar'
+import type { BotPictureRevision } from '../../shared/bot-avatar'
+import { BotAvatarRecovery, type BotAvatarRecoveryPaths } from './bot-avatar-recovery'
 import type { Bot, BotAgent } from '../../shared/bot-types'
 import { botFolderName } from '../../shared/bots/bot-folder-name'
 import { assertBotNameFree, freeBotName } from './bot-free-name'
@@ -27,7 +28,7 @@ import {
 } from '../../shared/rpc-contract/bots-params'
 import type { RuntimeStore } from '../runtime/construction/runtime-store-contract'
 import { botOfferCreation } from './bot-offer-creation'
-import { assertBotOwnsHome, type BotHomeFilesystem, botHomeFolder, writeBotHome } from './bot-home'
+import { assertBotOwnsHome, botHomeFolder, writeBotHome } from './bot-home'
 import { type BotSlackIcons, botSlackIconsOf } from './bot-slack-icon-store'
 import { type BotMemoryRecord, hostBotMemoryRecord } from './bot-memory-record'
 import { stampBotLinkOwners } from '../../shared/bot-link-owners'
@@ -46,26 +47,21 @@ import type { BotHomeOf } from '../../shared/bots/bot-home-of'
 /** Where a new bot came from, kept on its record. */
 export type BotOrigin = Partial<Pick<Bot, 'sharedFrom' | 'templateId'>>
 
-export type BotControllerDependencies = {
+export type BotControllerDependencies = BotAvatarRecoveryPaths & {
   getStore: () => RuntimeStore | null
   /** A bot record was saved or removed; `catalogChanged` when its home workspace was added, renamed
    *  or removed with it, which the project catalog also announces. */
   notifyBotsWritten: (catalogChanged: boolean) => void
-  /** The project-group controller's own create, so path checks match any folder workspace's. */
   createFolderWorkspace: (input: BotsHomeCreateInput) => Promise<FolderWorkspace>
   /** Ends the work held in the workspace (terminals, agent status) before it is forgotten. */
   deleteFolderWorkspace: (folderWorkspaceId: string) => Promise<unknown>
-  /** Removes the automations that run as the bot, as their own delete does. */
   deleteBotAutomations: (botId: string) => Promise<void>
   /** Saved on another agent: its automations that follow it record that agent. */
   botAgentChanged?: (bot: Bot) => void
   /** Takes the bot out of every group room, as removing it from each would. */
   leaveBotGroups?: (botId: string) => Promise<void>
-  botsRoot: () => string
   /** App-owned folder for the bots' drawn Slack icons, outside their homes. */
   slackIconsRoot: () => string
-  filesystem: BotHomeFilesystem
-  /** The Orca account signed in now, recorded on the links a bot gets. */
   accountUserId?: () => string | null
   /** Drops what this host keeps for a bot outside its record (its Look around), once it is deleted;
    *  the delete answers after it, so teammates' devices are ended by then. */
@@ -75,6 +71,7 @@ export type BotControllerDependencies = {
 export class BotController {
   // One change at a time: two creates must never write the same home folder.
   private tail: Promise<unknown> = Promise.resolve()
+  private readonly avatarRecovery: BotAvatarRecovery
 
   /** Each bot's MEMORY.md as Orca last recorded it: turn ends restore against it, Forget edits it. */
   readonly memory: BotMemoryRecord
@@ -85,6 +82,11 @@ export class BotController {
   readonly shareNames = new BotShareNameChanges()
 
   constructor(private readonly deps: BotControllerDependencies) {
+    this.avatarRecovery = new BotAvatarRecovery(
+      deps,
+      () => this.list(),
+      (work) => this.serialize(work)
+    )
     this.memory = hostBotMemoryRecord(deps.filesystem)
     this.slackIcons = botSlackIconsOf(this, deps, (work) => this.serialize(work))
   }
@@ -276,16 +278,9 @@ export class BotController {
     })
   }
 
-  /** The uploaded picture's PNG; null when the bot shows a mascot, an emoji or its initial. */
-  async readAvatarImage(botId: string): Promise<Buffer | null> {
-    const bot = requireStoredBot(requireBotStore(this.deps.getStore()), botId)
-    if (!isUploadAvatar(bot.avatar)) {
-      return null
-    }
-    return this.deps.filesystem.readBytes(
-      join(botHomeFolder(bot, this.deps.botsRoot()), BOT_AVATAR_FILE)
-    )
-  }
+  readonly readAvatarImage = (botId: string): Promise<Buffer | null> =>
+    this.avatarRecovery.readAvatarImage(botId)
+  readonly reconcileHomePictures = (): Promise<void> => this.avatarRecovery.reconcileHomePictures()
 
   /** Not a user edit: the Chat module names that person's Home Chat and its agent. Throws
    *  bot_not_shared, writing nothing, once a teammate's share is gone. */

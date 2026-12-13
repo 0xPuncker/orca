@@ -44,6 +44,11 @@ import type { PluginGitSourceResolution } from '../../../shared/plugins/installa
 
 import type { PluginHostListEntry } from '../../../shared/plugins/plugin-list-entry'
 import type { PluginStatusBarOverrides } from '../../../shared/plugins/contributions/plugin-status-bar-state'
+import type {
+  PluginComposerSelection,
+  PluginComposerSelectionResolveRequest,
+  PluginComposerSelectionSnapshot
+} from '../../../shared/plugins/contributions/plugin-composer-selection'
 import type { PluginDeclaredSettingsSnapshot } from '../../../shared/plugins/contributions/plugin-settings-values'
 import type { PluginJsonValue } from '../../../shared/plugins/workers/plugin-host-api-storage-schemas'
 
@@ -198,6 +203,7 @@ export type PluginsApi = {
   /** A components panel's persisted atoms (desktop only); see plugin-panel-state.ts. */
   panelState?: (args: PluginPanelStateRequest) => Promise<PluginPanelStateResult>
   /** One open panel's pushes (`PluginPanelPush`, unvalidated); desktop only. Returns unsubscribe. */
+  closeRouterStatusPanel?: (sessionToken: string) => Promise<void>
   subscribePanelPush?: (sessionToken: string, listener: (push: unknown) => void) => () => void
   /** The settings a plugin declares and their current values; null when it declares none. */
   getSettings?: (args: { pluginKey: string }) => Promise<PluginDeclaredSettingsSnapshot | null>
@@ -287,6 +293,15 @@ export type PluginsApi = {
     text: string
   }) => Promise<EditorSaveHookDecision>
   onStatusBarChanged?: (callback: (overrides: PluginStatusBarOverrides) => void) => () => void
+  /** Pushed plugin composer selections and resolver hook state. Desktop only; older hosts reject. */
+  composerSelectionState?: () => Promise<PluginComposerSelectionSnapshot>
+  /** Runs pushed + `composer.selection.resolve` hooks for one workspace. Older hosts lack it. */
+  resolveComposerSelection?: (
+    request: PluginComposerSelectionResolveRequest
+  ) => Promise<PluginComposerSelection | null>
+  onComposerSelectionChanged?: (
+    callback: (snapshot: PluginComposerSelectionSnapshot) => void
+  ) => () => void
 }
 
 export type PluginAutoUpdateEvent = {
