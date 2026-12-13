@@ -3,6 +3,10 @@ import { mkdir, readdir, readFile, rm, stat, writeFile } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { getAppEnvironment } from '../../shared/app-lifecycle/app-environment'
+import {
+  isImmutableBotSnapshot,
+  markImmutableBotSnapshot
+} from '../../shared/bots/bot-lookup-index'
 import { BOT_MEMORY_SEED_INTRO } from '../../shared/bot-memory-lines'
 import type { Bot } from '../../shared/bot-types'
 import { starterSoul } from '../../shared/bot-soul'
@@ -16,6 +20,7 @@ import { durableWriteTempPath, writeFileDurable } from '../filesystem/durable-fi
 import { getCanonicalUserDataPath } from '../persistence/loading-store/user-data-path'
 import { CUSTOM_BUILD_APP_NAME } from '../custom-build/custom-build-name'
 import { profileStateRoot, type ProfileStatePaths } from './profile-state-root'
+import { isBotHomeCoordinationFolder } from './bot-home-coordination-name'
 
 /** The disk a bot home lives on; only this computer's today, an SSH/WSL adapter later. */
 export type BotHomeFilesystem = {
@@ -127,11 +132,34 @@ export function isBotsProjectGroup(
   )
 }
 
+const visibleBotSnapshots = new WeakMap<Bot[], Bot[]>()
+
+export function visibleBotHomes(bots: Bot[] | undefined): Bot[] {
+  if (!bots) {
+    return []
+  }
+  const immutable = isImmutableBotSnapshot(bots)
+  const cached = immutable ? visibleBotSnapshots.get(bots) : undefined
+  if (cached) {
+    return cached
+  }
+  const filtered = bots.filter((bot) => !isBotHomeCoordinationFolder(bot.folder))
+  const visible = filtered.length === bots.length ? bots : filtered
+  if (immutable) {
+    markImmutableBotSnapshot(visible)
+    visibleBotSnapshots.set(bots, visible)
+  }
+  return visible
+}
+
 /** `<bots root>/<bot.folder>`. */
 export function botHomeFolder(
   bot: Pick<Bot, 'folder'>,
   botsRoot: string = botsRootFolder()
 ): string {
+  if (isBotHomeCoordinationFolder(bot.folder)) {
+    throw new Error('bot_home_reserved_folder')
+  }
   return join(botsRoot, bot.folder)
 }
 

@@ -136,6 +136,9 @@ jobs:
           import { writeAssignment } from "./config/scripts/ci/sharding/ci-shard-assignment.mjs";
           writeAssignment("ci-shards/unit-discovery.json", { files: discoverUnitFiles() });'
 
+      - name: Build journal lock helper for unit tests
+        run: node config/scripts/native-build/build-journal-file-lock.mjs
+
       - name: Test shard
         env:
           NODE_COMPILE_CACHE: ${{ runner.temp }}/orca-node-compile-cache-${{ github.run_id }}-${{ github.run_attempt }}-${{ matrix.node }}-${{ matrix.shard.index }}

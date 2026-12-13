@@ -24,6 +24,16 @@ export class ProfileStateWriterError extends Error {
   }
 }
 
+export function botHomeRecoveryError(
+  outcome: ProfileStateWriterFailureOutcome
+): ProfileStateWriterError {
+  return new ProfileStateWriterError(
+    'bot_home_recovery_ambiguous',
+    'Bot home recovery is blocked (bot_home_recovery_ambiguous). Keep both folders and credential copies, then retry after resolving the conflict.',
+    outcome
+  )
+}
+
 export function closedProfileStateWriterError(): ProfileStateWriterError {
   return new ProfileStateWriterError(
     'profile-state-writer-closed',
