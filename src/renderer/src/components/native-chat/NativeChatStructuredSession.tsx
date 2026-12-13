@@ -16,7 +16,7 @@ import { useStructuredNativeChatSubagents } from './subagents/use-structured-nat
 import { NativeChatContextClearFade } from './conversation/projection/NativeChatContextClearFade'
 import { useStructuredNativeChatSubmitReveal as useSubmitReveal } from './pane/actions/use-structured-native-chat-submit-reveal'
 import { useStructuredPromptResponseHold } from './prompts/use-structured-prompt-response-hold'
-import { nativeChatStructuredAsyncQuestion } from './prompts/NativeChatStructuredAsyncQuestion'
+import { nativeChatStructuredAsyncQuestion as asyncQuestionFor } from './prompts/NativeChatStructuredAsyncQuestion'
 import {
   selectNativeChatViewState,
   structuredChatHistoryPhase
@@ -50,7 +50,7 @@ import { NativeChatRewindDialogHost } from '@/components/native-chat/messages/ac
 import { NativeChatDockTranscript } from './pane/dock/NativeChatDock'
 import { structuredAgentLabel } from '@/lib/agent-session/launch/structured-agent-session-launch-label'
 import { useNativeChatStructuredComposerTransport } from '@/components/native-chat/composer/submit/use-native-chat-structured-composer-transport'
-import { useNativeChatHarnessSwitch } from '@/components/native-chat/session/options/structured/use-native-chat-harness-switch'
+import { usePluginAwareHarnessSwitch } from '@/components/native-chat/session/options/structured/use-plugin-composer-option-sync'
 import { NativeChatStructuredComposerTabStrips } from '@/components/native-chat/pane/actions/NativeChatStructuredComposerTabStrips'
 import { nativeChatPaneHeader } from '@/components/native-chat/pane/actions/NativeChatPaneHeader'
 import { NativeChatWorkerAutoCloseBanner } from '@/components/native-chat/worker-lifetime/NativeChatWorkerAutoCloseBanner'
@@ -155,13 +155,15 @@ export function NativeChatStructuredSession(props: Omit<NativeChatStructuredView
   // An owned prompt keeps its card; otherwise a missing program leaves the composer disabled.
   const sessionActive = hostExecution.phase === 'ready' || controller.turnId !== null
   const installLayout = viewState.kind === 'empty' ? 'hero' : 'strip'
-  const harnessSwitch = useNativeChatHarnessSwitch({
+  const { harnessSwitch, composerSendGuard } = usePluginAwareHarnessSwitch({
     sessionId: props.sessionId,
     target: props.target,
     activeAgent,
     worktreeId: ownerWorktreeId ?? undefined,
     transportEnabled: provisionalLaunch.transportEnabled,
-    queuedCards: submits.queuedMessages.cards
+    queuedCards: submits.queuedMessages.cards,
+    optionsSurface: controller.optionSurface,
+    optionSnapshot: controller.optionSnapshot
   })
   const install = useNativeChatInstallSlot(activeProps, installLayout, sessionActive, harnessSwitch)
   const surface = useNativeChatSurface({
@@ -196,10 +198,12 @@ export function NativeChatStructuredSession(props: Omit<NativeChatStructuredView
     optionPickerRequest,
     setOptionPickerRequest,
     harnessSwitch,
+    composerSendGuard,
     onError: reportComposerError,
     reveal: submits,
     sendBlockedReason: hostSendGate.sendBlockedReason ?? install.sendBlockedReason
   })
+  const asyncQuestion = asyncQuestionFor(activeProps, controller, session, transport, submits)
   const continuation = useNativeChatInterruptedContinuation({
     ...controller,
     target: props.target,
@@ -366,13 +370,7 @@ export function NativeChatStructuredSession(props: Omit<NativeChatStructuredView
                   }}
                 />
               )}
-              {nativeChatStructuredAsyncQuestion(
-                activeProps,
-                controller,
-                session,
-                transport,
-                submits
-              )}
+              {asyncQuestion}
               <NativeChatQueuedMessageList
                 controller={submits.queuedMessages}
                 chatWorktreeId={ownerWorktreeId ?? null}

@@ -1,4 +1,3 @@
-import { dismissVisibleSparsePresetEditor } from '@/components/sparse/sparse-preset-draft'
 import { hasComposerModalUnsavedDraft, type ComposerModalData } from './composer-modal-data'
 import { toast } from 'sonner'
 import {
@@ -17,18 +16,8 @@ import {
   useManageProjectsSettingsAction
 } from '@/components/new-workspace/type-ahead/manage-settings-navigation'
 import { useAppStore } from '@/store/index'
-import {
-  AgentSettingsDialog,
-  DirectWorkItemSetupDialog,
-  HostedAddRepoDialog
-} from './composer-lazy-dialogs'
-import {
-  Dialog,
-  DialogContent,
-  DialogDescription,
-  DialogHeader,
-  DialogTitle
-} from '@/components/ui/dialog'
+import { AgentSettingsDialog, HostedAddRepoDialog } from './composer-lazy-dialogs'
+import { DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import NewWorkspaceComposerCard from '@/components/new-workspace/composer/NewWorkspaceComposerCard'
 import { restoreAgentSettingsInvoker } from '@/components/agent/restore-agent-settings-invoker'
 import { useLatchedOpen } from '@/app-shell/root-surfaces/use-latched-open'
@@ -49,74 +38,25 @@ import { useAgentsOfferedForLaunch } from '@/lib/agent-session/launch/inventory/
 import { shouldAllowComposerEnterSubmitTarget } from '@/lib/workspace/creation/new-workspace-enter-guard'
 import { isScreenSubmitShortcut } from '@/lib/keyboard/screen-submit-shortcut'
 import type { TuiAgent } from '../../../../../shared/agent-launch/catalog/tui-agent'
+import {
+  isQuickAgentAllowed,
+  quickDisabledAgents,
+  useQuickPluginComposerSelection,
+  useQuickPluginPickerDraft,
+  usePolicyScopedQuickPick
+} from './use-quick-plugin-composer-selection'
+import { pluginComposerSelectionSignature } from '../../../../../shared/plugins/contributions/plugin-composer-selection'
 import { translate } from '@/i18n/i18n'
 import { useTranslate } from '@/i18n/use-translate'
-import { getWorkspaceComposerInitialFocusTarget } from '@/lib/workspace/creation/workspace-composer-initial-focus'
 import '@/components/sidebar/workspace-creation/folder/folder-workspace-source-repos'
 import { getFolderWorkspacePrimaryActionLabel } from '@/components/sidebar/workspace-creation/folder/folder-workspace-source-selection'
 import { useAgentMenuObservation } from '@/components/agent/launch-menu/use-new-tab-agent-menu-rows'
 import { addAppKeyListener, removeAppKeyListener } from '@/lib/keyboard/app-keyboard-router'
-import { appStoreActions } from '@/store/actions'
 
-export default function NewWorkspaceComposerModal(): React.JSX.Element | null {
-  const visible = useAppStore((s) => s.activeModal === 'new-workspace-composer')
-  const modalData = useAppStore((s) => s.modalData as ComposerModalData | undefined)
+import { QuickWorkspaceComposerShell } from './QuickWorkspaceComposerBody'
 
-  if (!visible) {
-    return null
-  }
-  if (modalData?.directSetup) {
-    return (
-      <Suspense fallback={null}>
-        <DirectWorkItemSetupDialog key={modalData.directSetup.id} request={modalData.directSetup} />
-      </Suspense>
-    )
-  }
-
-  return <ComposerModalBody modalData={modalData ?? {}} onClose={appStoreActions.closeModal} />
-}
-
-function ComposerModalBody({
-  modalData,
-  onClose
-}: {
-  modalData: ComposerModalData
-  onClose: () => void
-}): React.JSX.Element {
-  const dialogRef = useRef<HTMLDivElement>(null)
-  const submitCancelledRef = useRef(false)
-  const handleDismiss = useCallback(() => {
-    submitCancelledRef.current = true
-    onClose()
-  }, [onClose])
-  const isSubmissionCancelled = useCallback(() => submitCancelledRef.current, [])
-
-  return (
-    <Dialog open onOpenChange={(open) => !open && handleDismiss()}>
-      <DialogContent
-        ref={dialogRef}
-        className="flex max-h-[min(85vh,720px)] flex-col overflow-hidden sm:max-w-lg"
-        onEscapeKeyDown={(event) => {
-          if (dismissVisibleSparsePresetEditor(dialogRef.current)) {
-            event.preventDefault()
-          }
-        }}
-        onOpenAutoFocus={(event) => {
-          // Override Radix’s first-tabbable close button with the name/source field for immediate typing.
-          event.preventDefault()
-          const content = event.currentTarget as HTMLElement
-          getWorkspaceComposerInitialFocusTarget(content)?.focus({ preventScroll: true })
-        }}
-      >
-        <QuickTabBody
-          modalData={modalData}
-          onClose={onClose}
-          isSubmissionCancelled={isSubmissionCancelled}
-          active
-        />
-      </DialogContent>
-    </Dialog>
-  )
+export default function NewWorkspaceComposerModal(): React.JSX.Element {
+  return <QuickWorkspaceComposerShell Body={QuickTabBody} />
 }
 
 function QuickTabBody({
@@ -184,10 +124,18 @@ function QuickTabBody({
   )
   // The rows' host list governs picks; until a paired server states it, preselect by this client's list.
   const { disabledTuiAgents: hostDisabled } = observation.preferences
-  const disabled = observation.preferencesInherited ? settings?.disabledTuiAgents : hostDisabled
+  const hostDisabledAgents = observation.preferencesInherited
+    ? settings?.disabledTuiAgents
+    : hostDisabled
+  const pluginComposerSelection = useQuickPluginComposerSelection(
+    cardProps.selectedRepoExecutionHostId,
+    cardProps.selectedRepoPath
+  )
+  const disabled = quickDisabledAgents(hostDisabledAgents, pluginComposerSelection.selection)
+  const preferredDefaultAgent = pluginComposerSelection.preferredAgent ?? settings?.defaultTuiAgent
   // Pending discovery preserves the existing catalog fallback; current facts settle the default.
   const preferredQuickAgent = pickQuickWorkspaceAgent(
-    settings?.defaultTuiAgent,
+    preferredDefaultAgent,
     cardProps.detectedAgentIds,
     disabled,
     offeredAgentIds,
@@ -200,7 +148,7 @@ function QuickTabBody({
     detectedAgentIds: cardProps.detectedAgentIds,
     offeredAgentIds,
     selectedChoiceUnresolved: Boolean(quickAgentOverride && choicePending(quickAgentOverride)),
-    disabledTuiAgents: hostDisabled
+    disabledTuiAgents: disabled
   })
   if (override !== quickAgentOverride) {
     // Repair invalid picks before children render an unavailable option.
@@ -210,16 +158,29 @@ function QuickTabBody({
     offeredAgentIds &&
     new Set([...offeredAgentIds, ...(quickAgent && choicePending(quickAgent) ? [quickAgent] : [])])
   // Why keyed by agent: a pick repaired to another agent must not carry the old one's surface.
-  const [quickAgentPick, setQuickAgentPick] = useState<
+  const [quickAgentPick, setQuickAgentPick] = usePolicyScopedQuickPick<
     Omit<NonNullable<ComposerModalData['recovery']>, 'note'>
-  >(modalData.recovery ?? { agent: null })
-  const pickerDraft =
+  >(
+    modalData.recovery ?? { agent: null },
+    pluginComposerSelectionSignature(pluginComposerSelection.selection)
+  )
+  const quickAgentSurface = quickAgentPick.agent === quickAgent ? quickAgentPick.surface : undefined
+  const launchSelection = observation.selectionFor(quickAgent, quickAgentSurface)
+  const manualPickerDraft =
     quickAgentPick.agent === quickAgent && quickAgentPick.contextKey === observation.contextKey
       ? quickAgentPick.draft
       : undefined
-  const quickAgentSurface = quickAgentPick.agent === quickAgent ? quickAgentPick.surface : undefined
-  const launchSelection = observation.selectionFor(quickAgent, quickAgentSurface)
-  const createDisabled = formDisabled || !launchSelection.ready
+  const pluginPickerDraft = useQuickPluginPickerDraft(
+    pluginComposerSelection?.selection,
+    quickAgent,
+    manualPickerDraft,
+    Boolean(launchSelection.cli)
+  )
+  const pickerDraft = manualPickerDraft ?? pluginPickerDraft
+  const createDisabled =
+    formDisabled ||
+    !launchSelection.ready ||
+    !isQuickAgentAllowed(quickAgent, pluginComposerSelection.selection)
 
   const handleQuickAgentChange = useCallback(
     (
@@ -228,10 +189,13 @@ function QuickTabBody({
       draft?: AgentPickerDraft,
       entry?: AgentPickerEntry
     ) => {
+      if (!isQuickAgentAllowed(agent, pluginComposerSelection.selection)) {
+        return
+      }
       setQuickAgentOverride(agent)
       setQuickAgentPick({ agent, surface, draft, entry, contextKey: observation.contextKey })
     },
-    [observation.contextKey]
+    [observation.contextKey, pluginComposerSelection.selection, setQuickAgentPick]
   )
 
   const handleCreate = useCallback(async (): Promise<void> => {

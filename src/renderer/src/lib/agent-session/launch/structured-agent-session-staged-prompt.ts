@@ -63,6 +63,7 @@ export function stageStructuredLaunchPrompt(
   text: string,
   options: {
     callerKeepsText?: true
+    canIssue?: () => Promise<() => boolean>
     attachments?: LaunchMessage['attachments']
     skills?: LaunchMessage['skills']
     prepare?: StructuredLaunchPromptOptions['preparePrompt']

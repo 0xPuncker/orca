@@ -21,7 +21,7 @@ export function relaunchFailedStructuredAgentSessionWithMessage(
   worktreeId: string,
   sessionId: string,
   text: string,
-  options: { callerKeepsText?: true } = {}
+  options: { callerKeepsText?: true; canIssue?: () => Promise<() => boolean> } = {}
 ): Promise<StructuredPromptDeliveryResult> | null {
   if (
     getStructuredAgentSessionLaunchLifecycle(worktreeId, sessionId) !== 'failed' ||
@@ -49,7 +49,8 @@ export function relaunchFailedStructuredAgentSessionWithMessage(
 export function sendMessageToStartingStructuredAgentSession(
   worktreeId: string,
   sessionId: string,
-  text: string
+  text: string,
+  canIssue?: () => Promise<() => boolean>
 ): Promise<StructuredPromptDeliveryResult> | null {
   const lifecycle = getStructuredAgentSessionLaunchLifecycle(worktreeId, sessionId)
   const starting =
@@ -61,7 +62,10 @@ export function sendMessageToStartingStructuredAgentSession(
     return null
   }
   // Typed before the agent could answer, so it waits behind any opening turn instead of steering it.
-  const stagedPrompt = stageStructuredLaunchPrompt(sessionId, text, { delivery: 'queue-if-active' })
+  const stagedPrompt = stageStructuredLaunchPrompt(sessionId, text, {
+    delivery: 'queue-if-active',
+    canIssue
+  })
   if (!stagedPrompt.slot) {
     return null
   }
