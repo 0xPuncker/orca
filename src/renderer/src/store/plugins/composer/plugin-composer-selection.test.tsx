@@ -70,4 +70,3 @@ describe('useWorkspacePluginComposerSelection', () => {
     expect(result.current).toBeNull()
   })
 })
-
