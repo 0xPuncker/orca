@@ -50,12 +50,12 @@ export function useBotToolCredentialsRoot(root: string | null): void {
   rootOverride = root
 }
 
-const credentialsRoot = (): string =>
+export const botToolCredentialsRoot = (): string =>
   rootOverride ?? join(homedir(), '.orca', 'bot-tool-credentials')
 
 export const botToolCredentialsPath = (folder: string): string =>
   join(
-    credentialsRoot(),
+    botToolCredentialsRoot(),
     `${createHash('sha256').update(resolve(folder)).digest('hex').slice(0, 32)}.json`
   )
 
