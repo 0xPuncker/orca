@@ -166,9 +166,11 @@ export function arrangeBotSidebarEntries<E extends ArrangedEntry>(
     }
     return read
   }
+  const pinned = new Set(view.pinnedIds)
   const shown = entries.filter(
     (entry) =>
       entry.kind !== 'bot' ||
+      (entry.id !== undefined && pinned.has(entry.id)) ||
       (!view.hideAllBots &&
         (!view.hidePausedBots || !entry.bot.paused) &&
         (!view.hideSleepingBots || !activity(entry).asleep))

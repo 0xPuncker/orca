@@ -1,3 +1,7 @@
+import {
+  retainClaudeQuotaOnRateLimit,
+  ClaudeQuotaContinuity
+} from './service-claude-quota-retention'
 import type {
   RateLimitWindow,
   ProviderRateLimits
@@ -103,10 +107,15 @@ export function withSignOutVerdict(
 }
 
 export abstract class RateLimitServiceResultPolicy extends RateLimitServiceFetchControl {
+  protected readonly claudeQuota = new ClaudeQuotaContinuity()
+
   protected applyStalePolicy(
     fresh: ProviderRateLimits,
     previous: ProviderRateLimits | null
   ): ProviderRateLimits {
+    if (fresh.provider === 'claude') {
+      previous = this.claudeQuota.prepare(fresh, previous, this.lastClaudeAuthSnapshot?.configDir)
+    }
     return withSignOutVerdict(this.mergeWithPrevious(fresh, previous), fresh, previous)
   }
 
@@ -195,7 +204,7 @@ export abstract class RateLimitServiceResultPolicy extends RateLimitServiceFetch
     }
   }
 
-  private mergeWithPrevious(
+  protected mergeWithPrevious(
     fresh: ProviderRateLimits,
     previous: ProviderRateLimits | null
   ): ProviderRateLimits {
@@ -235,11 +244,13 @@ export abstract class RateLimitServiceResultPolicy extends RateLimitServiceFetch
         ? LONG_STALE_THRESHOLD_MS
         : STALE_THRESHOLD_MS
     const now = Date.now()
-    if (now - previous.updatedAt > staleThresholdMs) {
+    const stale = now - previous.updatedAt > staleThresholdMs
+    const retained = stale ? retainClaudeQuotaOnRateLimit(fresh, previous) : previous
+    if (!retained) {
       return fresh
     }
 
-    const current = withoutResetWindows(previous, now)
+    const current = withoutResetWindows(retained, now)
     if (!hasUsageWindows(current)) {
       return fresh
     }

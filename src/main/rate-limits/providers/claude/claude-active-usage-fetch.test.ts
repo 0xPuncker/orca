@@ -181,3 +181,24 @@ it('fails closed without calling the app-wide route when the settings proxy is d
 it('keeps WSL accounts on the app-wide path', async () => {
   expect(await routedProxies({}, { runtime: 'wsl' })).toEqual([])
 })
+
+it('marks only an exact OAuth exhaustion with a known reset as verified', async () => {
+  const response = () =>
+    Response.json({
+      five_hour: { utilization: 99.999, resets_at: '2026-12-13T00:00:00Z' },
+      seven_day: { utilization: 100, resets_at: '2026-12-20T00:00:00Z' }
+    })
+  setMainHttpClient({
+    fetch: async () => response(),
+    fetchThroughProxy: async () => response(),
+    proxySession: () => null
+  })
+  const reading = await fetchActiveClaudeRateLimits({
+    includeResetGrants: false,
+    authPreparation: { configDir, envPatch: {}, provenance: 'system' }
+  })
+  expect(reading.session?.usedPercent).toBe(99.999)
+  expect(reading.session?.oauthQuotaExhausted).toBeUndefined()
+  expect(reading.weekly?.oauthQuotaExhausted).toBe(true)
+  expect(reading.usageMetadata?.source).toBe('oauth')
+})

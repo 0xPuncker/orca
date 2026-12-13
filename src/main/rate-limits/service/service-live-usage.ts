@@ -20,6 +20,7 @@ import { isSameUsageSlot } from '../../../shared/agent-usage/rate-limits/account
 import { providerDisabledUsageSnapshot } from './disabled-usage-snapshot'
 import {
   liveUsageHomeKey,
+  claudeFileWitnessOf,
   type LiveUsageAccountResolver,
   type LiveUsageProvider
 } from '../../providers/accounts/provider-live-usage-accounts'
@@ -28,7 +29,6 @@ type LiveUsageAccount = NonNullable<ReturnType<LiveUsageAccountResolver>>
 
 export abstract class RateLimitServiceLiveUsage extends RateLimitServiceFetchTargets {
   private readonly claudeSessionReports = new ClaudeLiveUsageSessionReports()
-  protected resolveLiveUsageAccount: LiveUsageAccountResolver = () => undefined
 
   ingestLiveClaudeRateLimits(event: ClaudeStatusLineRateLimits): void {
     this.acceptLiveClaudeRateLimits(event)
@@ -43,7 +43,8 @@ export abstract class RateLimitServiceLiveUsage extends RateLimitServiceFetchTar
       ? {
           configDir,
           home: event.configDir ?? undefined,
-          provenance: `profile:${slot.account.accountId}`,
+          provenance:
+            slot.account.accountId === null ? 'system' : `profile:${slot.account.accountId}`,
           readingAccount: slot.account
         }
       : this.lastClaudeAuthSnapshot
@@ -62,7 +63,7 @@ export abstract class RateLimitServiceLiveUsage extends RateLimitServiceFetchTar
       : this.state.claude === providerDisabledUsageSnapshot('claude')
         ? this.providerUsageGate.peekSuspendedReading('claude')
         : this.state.claude
-    const previous =
+    let previous =
       !slot ||
       isSameUsageSlot(
         cached?.usageMetadata?.readingAccount ?? cached?.usageMetadata?.attemptedAccount,
@@ -70,7 +71,18 @@ export abstract class RateLimitServiceLiveUsage extends RateLimitServiceFetchTar
       )
         ? cached
         : null
+    if (slot && previous && !this.claudeQuota.current(previous, event.configDir, event)) {
+      previous = null
+    }
     const now = Date.now()
+    if (
+      event.observedAt !== undefined &&
+      (!Number.isFinite(event.observedAt) ||
+        event.observedAt > now ||
+        (previous && previous.updatedAt >= event.observedAt))
+    ) {
+      return
+    }
     const reportHome =
       slot && configDir ? (liveUsageHomeKey(configDir) ?? configDir) : snapshot.configDir
     // Pair paneKey with sessionId so a conversation resumed in two panes cannot interleave into a fake reset.
@@ -108,12 +120,31 @@ export abstract class RateLimitServiceLiveUsage extends RateLimitServiceFetchTar
       ) {
         return null
       }
-      return isSameClaudeUsageWindow(current ?? null, incoming) ? (current ?? null) : incoming
+      return isSameClaudeUsageWindow(current ?? null, incoming) && !incoming.nativeQuotaExhausted
+        ? (current ?? null)
+        : incoming
     }
-    const incomingSession = mapClaudeUsageWindow(event.fiveHour ?? undefined, 300)
-    const incomingWeekly = mapClaudeUsageWindow(event.sevenDay ?? undefined, 10080)
+    const mapWindow = (window: typeof event.fiveHour, minutes: number): RateLimitWindow | null => {
+      if (window?.nativeQuotaExhausted && !claudeFileWitnessOf(event)) {
+        return null
+      }
+      const mapped = mapClaudeUsageWindow(window ?? undefined, minutes)
+      return mapped && window?.nativeQuotaExhausted
+        ? { ...mapped, nativeQuotaExhausted: true }
+        : mapped
+    }
+    const incomingSession = mapWindow(event.fiveHour, 300)
+    const incomingWeekly = mapWindow(event.sevenDay, 10080)
     const freshSession = keepIfNewer('session', incomingSession, previous?.session)
     const freshWeekly = keepIfNewer('weekly', incomingWeekly, previous?.weekly)
+    if (slot) {
+      if (freshSession && freshSession === incomingSession) {
+        this.claudeQuota.remember(freshSession, slot, event)
+      }
+      if (freshWeekly && freshWeekly === incomingWeekly) {
+        this.claudeQuota.remember(freshWeekly, slot, event)
+      }
+    }
     if (reporterKey !== null) {
       sessionReports.remember(
         reporterKey,
@@ -140,7 +171,9 @@ export abstract class RateLimitServiceLiveUsage extends RateLimitServiceFetchTar
     if (
       droppedStale &&
       isSameClaudeUsageWindow(previous?.session ?? null, session) &&
-      isSameClaudeUsageWindow(previous?.weekly ?? null, weekly)
+      isSameClaudeUsageWindow(previous?.weekly ?? null, weekly) &&
+      previous?.session?.nativeQuotaExhausted === session?.nativeQuotaExhausted &&
+      previous?.weekly?.nativeQuotaExhausted === weekly?.nativeQuotaExhausted
     ) {
       return
     }
@@ -148,7 +181,7 @@ export abstract class RateLimitServiceLiveUsage extends RateLimitServiceFetchTar
       snapshot.readingAccount ?? (sameLogin ? inherited.usageMetadata?.readingAccount : undefined)
     if (cacheId === null) {
       const priorLive =
-        this.liveClaudeUsage?.usageMetadata?.authProvenance === snapshot.provenance
+        previous && this.liveClaudeUsage?.usageMetadata?.authProvenance === snapshot.provenance
           ? withoutResetWindows(this.liveClaudeUsage, now)
           : null
       this.liveClaudeUsage = {
@@ -177,7 +210,9 @@ export abstract class RateLimitServiceLiveUsage extends RateLimitServiceFetchTar
       previous.usageMetadata?.source === 'live-session' &&
       (cacheId || now - previous.updatedAt < LIVE_CLAUDE_INGEST_DEDUPE_MS) &&
       isSameClaudeUsageWindow(previous.session, session) &&
-      isSameClaudeUsageWindow(previous.weekly, weekly)
+      isSameClaudeUsageWindow(previous.weekly, weekly) &&
+      previous.session?.nativeQuotaExhausted === session?.nativeQuotaExhausted &&
+      previous.weekly?.nativeQuotaExhausted === weekly?.nativeQuotaExhausted
     ) {
       return
     }

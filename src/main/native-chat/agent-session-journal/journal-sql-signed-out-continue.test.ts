@@ -1,7 +1,18 @@
-import { mkdtempSync, rmSync } from 'node:fs'
+import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from 'node:fs'
+import {
+  readClaudeFileWitness,
+  rememberClaudeFileWitness
+} from '../../providers/accounts/provider-live-usage-accounts'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { afterEach, beforeEach, expect, it } from 'vitest'
+import { afterEach, beforeEach, expect, it, vi } from 'vitest'
+import { ClaudeUsageLimits } from '../../claude/structured/journal/claude-usage-limits'
+import { RateLimitService } from '../../rate-limits/service/rate-limit-service'
+import {
+  bindClaudeQuotaCut,
+  forgetClaudeQuotaCut,
+  reportClaudeQuotaCut
+} from '../agent-session-wire/observations/structured-agent-session-claude-quota'
 import { agentSessionFailureFact } from '../../../shared/agent-session/failures/agent-session-failure'
 import { agentSessionFailureWords } from '../../../shared/agent-session/failures/agent-session-failure-words'
 import type { AgentJournalItemBody } from '../../../shared/agent-session/journal/agent-session-journal-types'
@@ -259,4 +270,104 @@ it('does not repeat request-boundary SQLite queries for healthy completed chats'
   }
   const baseRows = countRows(readJournalSqlUsageLimitCut)
   expect(countRows(readJournalSqlSweepCut)).toBe(baseRows)
+})
+
+it.each(['session', 'weekly'] as const)(
+  'projects a named %s limit and ingests it for its launch account',
+  async (window) => {
+    vi.useFakeTimers()
+    vi.setSystemTime(NOW - 10_000)
+    const service = new RateLimitService()
+    try {
+      service.setProviderUsagePolicyResolver(() => 'enabled')
+      let revision = 1
+      let accountId = 'alice'
+      service.setLiveUsageAccountResolver(() => ({
+        account: { accountId, runtime: 'host', wslDistro: null },
+        selectedOnHost: true,
+        credentialRevision: revision
+      }))
+      const home = join(dir, 'claude')
+      mkdirSync(home)
+      writeFileSync(join(home, '.credentials.json'), '{}')
+      const witness = await readClaudeFileWitness(home)
+      if (!witness) {
+        return
+      }
+      const report = service.bindClaudeRateLimits(home, 'alice')
+      if (!report) {
+        throw new Error('Expected launch binding')
+      }
+      const release = bindClaudeQuotaCut('chat-1', 1, home, (event) => {
+        rememberClaudeFileWitness(event, witness)
+        report(event)
+      })
+      submit('user-1', 'client', 1, 'accepted', NOW - 5_000)
+      const row = new ClaudeUsageLimits().assistant(
+        {
+          type: 'assistant',
+          error: 'rate_limit',
+          parent_tool_use_id: null,
+          message: {
+            content: [{ type: 'text', text: `You've hit your ${window} limit · resets 3pm (UTC)` }]
+          }
+        },
+        NOW - 1_000
+      )
+      if (!row) {
+        throw new Error('Expected named quota failure')
+      }
+      const turnItemId = appendFailedTurn('turn-1', 'user-1', 1, NOW - 1_000, row.failure)
+      const cut = readCuts().usageLimitCut
+      expect(cut).toMatchObject({
+        turnItemId,
+        window,
+        evidence: 'claude-cli-named',
+        resetsAt: NOW + 7 * HOUR,
+        fence: 1
+      })
+      vi.setSystemTime(NOW)
+      reportClaudeQuotaCut('chat-1', cut && { ...cut, fence: 2 }, NOW)
+      reportClaudeQuotaCut('chat-1', cut && { ...cut, evidence: undefined }, NOW)
+      reportClaudeQuotaCut('chat-1', cut && { ...cut, window: undefined }, NOW)
+      reportClaudeQuotaCut('chat-1', cut && { ...cut, resetsAt: NOW }, NOW)
+      reportClaudeQuotaCut('chat-1', cut && { ...cut, turnEndedAt: NOW - 20_000 }, NOW)
+      expect((await service.getState()).claude).toBeNull()
+      reportClaudeQuotaCut('chat-1', cut, NOW)
+      const result = (await service.getState()).claude
+      expect(result?.[window]).toMatchObject({
+        usedPercent: 100,
+        resetsAt: NOW + 7 * HOUR,
+        nativeQuotaExhausted: true
+      })
+      expect(result?.usageMetadata?.readingAccount?.accountId).toBe('alice')
+      revision++
+      accountId = 'bob'
+      reportClaudeQuotaCut('chat-1', cut && { ...cut, turnItemId: 'later' }, NOW)
+      expect((await service.getState()).claude?.usageMetadata?.readingAccount?.accountId).toBe(
+        'alice'
+      )
+      release()
+    } finally {
+      forgetClaudeQuotaCut('chat-1')
+      service.stop()
+      vi.useRealTimers()
+    }
+  }
+)
+
+it('reads legacy usage-limit facts without requiring evidence', () => {
+  submit('user-legacy', 'client', 1, 'accepted', NOW - 5000)
+  appendFailedTurn(
+    'turn-legacy',
+    'user-legacy',
+    1,
+    NOW - 1000,
+    agentSessionFailureFact('usageLimitReached', {
+      usageLimit: { window: 'weekly', resetsAt: NOW + HOUR }
+    })
+  )
+  expect(readCuts().usageLimitCut).toMatchObject({ resetsAt: NOW + HOUR })
+  expect(readCuts().usageLimitCut?.window).toBeUndefined()
+  expect(readCuts().usageLimitCut?.evidence).toBeUndefined()
 })

@@ -28,6 +28,8 @@ export function nativeChatUsageLimitOfRow(
 
 export type NativeChatUsageLimitCut = {
   turnItemId: string
+  window?: AgentSessionUsageLimit['window']
+  evidence?: AgentSessionUsageLimit['evidence']
   resetsAt?: number
   turnEndedAt?: number
 }
@@ -63,6 +65,8 @@ function usageLimitCutFromLatest(
   const turn = readAgentJournalTurn(latest.turnItem.body)
   return {
     turnItemId: latest.turnItem.itemId,
+    ...(limit.evidence && limit.window ? { window: limit.window } : {}),
+    ...(limit.evidence ? { evidence: limit.evidence } : {}),
     ...(limit.resetsAt !== undefined ? { resetsAt: limit.resetsAt } : {}),
     turnEndedAt: latest.turnItem.recoveredAt ?? turn?.completedAt
   }

@@ -55,12 +55,21 @@ export function claudeStopFailureFact(
   }
   const text = failure.message ?? ''
   const detail = providerDiagnostic(text, 'person')
-  const limit = claudePooledUsageLimit(text, now) ?? claudeLimitLine(text, now)
+  const pooled = claudePooledUsageLimit(text, now)
+  const line = pooled ? null : claudeLimitLine(text, now)
+  const limit = pooled ?? line
   if (!limit) {
     return agentSessionFailureFact('providerResponseFailed', { detail })
   }
   return agentSessionFailureFact('usageLimitReached', {
-    ...(limit.window || limit.resetsAt ? { usageLimit: limit } : {}),
+    ...(limit.window || limit.resetsAt
+      ? {
+          usageLimit: {
+            ...limit,
+            ...(line?.window && line.resetsAt ? { evidence: 'claude-cli-named' as const } : {})
+          }
+        }
+      : {}),
     detail
   })
 }
@@ -92,6 +101,8 @@ export type ClaudeUsageLimitEvidence = {
 export class ClaudeUsageLimits {
   private readonly rejected = new Map<string, number | null>()
 
+  constructor(private readonly mode: 'live' | 'history' = 'live') {}
+
   /** An open command's own set records which limits rejected it while it ran. */
   observe(message: Record<string, unknown>, at: number, attempt?: Set<string>): void {
     if (message.type === 'rate_limit_event') {
@@ -110,7 +121,11 @@ export class ClaudeUsageLimits {
     const typed = claudeText(message.api_error)
     const text = messageText(message)
     const pooled = claudePooledUsageLimit(text, at)
-    const line = message.error === 'rate_limit' && !typed ? claudeLimitLine(text, at) : null
+    const line =
+      (message.error === 'rate_limit' || typed === 'usage_limit_reached') &&
+      (!typed || typed === 'usage_limit_reached')
+        ? claudeLimitLine(text, at)
+        : null
     // A login failure is an explicit cause, even though it carries no api_error.
     const cause =
       typed === 'usage_limit_reached' || pooled || line
@@ -240,6 +255,12 @@ export class ClaudeUsageLimits {
     // The pool's own earliest reset outranks an older rejection still cached for this account.
     const cached = named?.resetsAt !== undefined ? null : this.limit(at)
     const limit = cached ? { ...line, ...cached } : (named ?? line ?? null)
+    const explicit =
+      this.mode === 'live' &&
+      line?.window &&
+      line.resetsAt &&
+      limit?.window === line.window &&
+      limit.resetsAt === line.resetsAt
     if (!limit && !typed) {
       return null
     }
@@ -248,7 +269,14 @@ export class ClaudeUsageLimits {
       tone: 'warning',
       ...agentSessionFailureWords(
         agentSessionFailureFact('usageLimitReached', {
-          ...(limit && (limit.window || limit.resetsAt) ? { usageLimit: limit } : {}),
+          ...(limit && (limit.window || limit.resetsAt)
+            ? {
+                usageLimit: {
+                  ...limit,
+                  ...(explicit ? { evidence: 'claude-cli-named' as const } : {})
+                }
+              }
+            : {}),
           detail: providerDiagnostic(providerText, 'person')
         }),
         { agentName: 'Claude', provider: 'claude', surface: 'row' }

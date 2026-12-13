@@ -1,8 +1,63 @@
+import { isSameUsageSlot } from '../../../shared/agent-usage/rate-limits/account-usage-observations'
+import type {
+  LiveUsageAccount,
+  LiveUsageAccountResolver
+} from '../../providers/accounts/provider-live-usage-accounts'
 import type { ProviderRateLimits } from '../../../shared/agent-usage/rate-limits/rate-limit-types'
 import type { NetworkProxySettings } from '../../../shared/network/network-proxy'
 import type { InactiveClaudeAccount } from '../providers/claude/claude-managed-account-usage'
 import type { ClaudeRejectedToken } from '../providers/claude/claude-usage-fetch-options'
 import { INACTIVE_FETCH_DEBOUNCE_MS } from './service-types'
+
+export function inactiveClaudeWitness(resolve: () => LiveUsageAccountResolver) {
+  const capture = (id: string) => resolve().forAccount?.('claude', id)
+  const same = (id: string, captured: LiveUsageAccount | undefined): boolean => {
+    const current = capture(id)
+    return captured && current
+      ? captured.credentialRevision === current.credentialRevision &&
+          isSameUsageSlot(captured.account, current.account)
+      : captured === current
+  }
+  const switchHooks = (deps: {
+    cache: Map<string, ProviderRateLimits>
+    current: (id: string) => boolean
+    invalidate: (id: string) => void
+    merge: (
+      fresh: ProviderRateLimits,
+      before: ProviderRateLimits | null,
+      current: ProviderRateLimits | null,
+      at: number,
+      captured: LiveUsageAccount | undefined
+    ) => ProviderRateLimits
+    record: (reading: ProviderRateLimits, id: string) => void
+  }) => {
+    let captured: LiveUsageAccount | undefined
+    return {
+      getCachedClaude: (id: string) => {
+        captured = capture(id)
+        return deps.cache.get(id) ?? null
+      },
+      applyClaudeReading: (
+        id: string,
+        fresh: ProviderRateLimits,
+        before: ProviderRateLimits | null,
+        at: number
+      ) => {
+        if (!same(id, captured)) {
+          deps.cache.delete(id)
+          deps.invalidate(id)
+          throw new Error('Claude account changed during usage read')
+        }
+        if (deps.current(id)) {
+          const applied = deps.merge(fresh, before, deps.cache.get(id) ?? null, at, captured)
+          deps.cache.set(id, applied)
+          deps.record(applied, id)
+        }
+      }
+    }
+  }
+  return { capture, same, switchHooks }
+}
 
 export type InactiveClaudeFetchHost = {
   isEnabled: (nativeChatPreview: boolean) => boolean
@@ -22,11 +77,14 @@ export type InactiveClaudeFetchHost = {
   rejectedTokens: Map<string, ClaudeRejectedToken>
   cache: Map<string, ProviderRateLimits>
   fetching: Set<string>
+  captureAccount: (id: string) => LiveUsageAccount | undefined
+  isSameAccount: (id: string, captured: LiveUsageAccount | undefined) => boolean
   mergeFetch: (
     fresh: ProviderRateLimits,
     before: ProviderRateLimits | null,
     current: ProviderRateLimits | null,
-    startedAt: number
+    startedAt: number,
+    captured: LiveUsageAccount | undefined
   ) => ProviderRateLimits
   recordReading: (limits: ProviderRateLimits, accountId: string) => void
   pushToRenderer: () => void
@@ -204,6 +262,7 @@ export async function runInactiveClaudeAccountsPass(
           break
         }
         const before = host.cache.get(account.id) ?? null
+        const captured = host.captureAccount(account.id)
         const startedAt = Date.now()
         const fresh = await fetchInactiveClaudeAccountUsage(account, {
           allowUsagePanelSupplement: host.allowUsagePanelSupplement(),
@@ -216,9 +275,9 @@ export async function runInactiveClaudeAccountsPass(
         if (isCancelled()) {
           break
         }
-        if (host.isCurrentAccount(account.id)) {
+        if (host.isCurrentAccount(account.id) && host.isSameAccount(account.id, captured)) {
           const current = host.cache.get(account.id) ?? null
-          const applied = host.mergeFetch(fresh, before, current, startedAt)
+          const applied = host.mergeFetch(fresh, before, current, startedAt, captured)
           host.cache.set(account.id, applied)
           host.recordReading(applied, account.id)
         } else {

@@ -42,7 +42,8 @@ import { observeClaudeRootCycleFrame } from './claude-root-cycle-observation'
 import * as pluginInput from './claude-plugin-input-failure-journal'
 
 export function createClaudeJournalTranslator(
-  deps: contract.ClaudeJournalTranslatorDeps
+  deps: contract.ClaudeJournalTranslatorDeps,
+  mode: 'live' | 'history' = 'live'
 ): contract.ClaudeJournalTranslator {
   const coverage = createClaudeFinalOutputCoverage(deps.sink)
   deps = { ...deps, sink: coverage.sink }
@@ -136,7 +137,7 @@ export function createClaudeJournalTranslator(
     corrections,
     turn,
     assistantFailures: new ClaudeAssistantFailures(deps.account, deps.model, deps.externalAuth),
-    usageLimits: new ClaudeUsageLimits(),
+    usageLimits: new ClaudeUsageLimits(mode),
     threadGoal: new ClaudeThreadGoal(() => deps.sink.journalSnapshot?.()?.threadGoal),
     ...(deps.mcpApps ? { mcpApps: deps.mcpApps } : {})
   }
