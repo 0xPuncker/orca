@@ -2,6 +2,7 @@ import { ipcMain } from 'electron'
 import { z } from 'zod'
 import { lazyZodSchema } from '../../../shared/schema/lazy-zod-schema'
 import { panelSessionTokenSchema } from '../../../shared/plugins/frames/plugin-frame-bridge'
+import type { PluginPanelPush } from '../../../shared/plugins/workers/plugin-panel-bridge-protocol'
 import type { PluginService } from '../../plugins/plugin-service'
 import { addFanoutListener } from '../../runtime/events/event-listener-fanout'
 import { rendererPanelOwner } from './plugin-panel-owner-key'
@@ -9,6 +10,23 @@ import { rendererPanelOwner } from './plugin-panel-owner-key'
 const panelPushArgsSchema = lazyZodSchema(() =>
   z.object({ sessionToken: panelSessionTokenSchema }).strict()
 )
+
+export function allowRouterStatusPush(
+  pluginKey: string,
+  contributionId: string,
+  push: PluginPanelPush
+): boolean {
+  if (
+    !['0xpuncker.0xrouter', 'local.0xrouter'].includes(pluginKey) ||
+    contributionId !== '0xrouter-status'
+  ) {
+    return true
+  }
+  return (
+    (push.kind === 'message' && push.event === '0xrouter.statusChanged') ||
+    (push.kind === 'event' && push.event === 'workspace.changed')
+  )
+}
 
 /** main → renderer: one open panel's worker posts, events and data changes. */
 export const PLUGIN_PANEL_PUSH_CHANNEL = 'plugins:panelPush'
@@ -36,8 +54,24 @@ export function registerPluginPanelPushHandlers(pluginService: PluginService): v
     const generation = (openGenerations.get(key) ?? 0) + 1
     openGenerations.set(key, generation)
     const stop = await pluginService.panelBridge.open(session.caller, session.pluginKey, (push) => {
+      if (
+        session.caller.surface === 'panel' &&
+        !allowRouterStatusPush(session.pluginKey, session.caller.contributionId, push)
+      ) {
+        return
+      }
       if (!sender.isDestroyed()) {
-        sender.send(PLUGIN_PANEL_PUSH_CHANNEL, { sessionToken, push })
+        const statusInvalidation =
+          ['0xpuncker.0xrouter', 'local.0xrouter'].includes(session.pluginKey) &&
+          session.caller.surface === 'panel' &&
+          session.caller.contributionId === '0xrouter-status' &&
+          push.kind === 'message'
+        sender.send(PLUGIN_PANEL_PUSH_CHANNEL, {
+          sessionToken,
+          push: statusInvalidation
+            ? { kind: 'message', event: '0xrouter.statusChanged', payload: null }
+            : push
+        })
       }
     })
     if (
@@ -60,6 +94,22 @@ export function registerPluginPanelPushHandlers(pluginService: PluginService): v
         })
     })
     return true
+  })
+  ipcMain.handle('plugins:closeRouterStatusPanel', (event, args: unknown): void => {
+    const parsed = panelPushArgsSchema.safeParse(args)
+    if (!parsed.success) {
+      return
+    }
+    const owner = rendererPanelOwner(event.sender.id)
+    const session = pluginService.panels.sessionCaller(owner, parsed.data.sessionToken)
+    if (
+      session &&
+      ['0xpuncker.0xrouter', 'local.0xrouter'].includes(session.pluginKey) &&
+      session.caller.surface === 'panel' &&
+      session.caller.contributionId === '0xrouter-status'
+    ) {
+      pluginService.panels.revokeSession(owner, parsed.data.sessionToken)
+    }
   })
   ipcMain.handle('plugins:closePanelPush', (event, args: unknown): void => {
     const parsed = panelPushArgsSchema.safeParse(args)

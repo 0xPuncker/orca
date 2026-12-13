@@ -67,6 +67,8 @@ export const pluginsApi = {
   }): Promise<PluginHostCallOutcome> => ipcRenderer.invoke('plugins:panelAction', args),
   panelState: (args) => ipcRenderer.invoke('plugins:panelState', args),
   subscribePanelPush: subscribePluginPanelPush,
+  closeRouterStatusPanel: (sessionToken) =>
+    ipcRenderer.invoke('plugins:closeRouterStatusPanel', { sessionToken }),
   getSettings: (args) => ipcRenderer.invoke('plugins:getSettings', args),
   setSetting: (args) => ipcRenderer.invoke('plugins:setSetting', args),
   panelImage: (args) => ipcRenderer.invoke('plugins:panelImage', args),
