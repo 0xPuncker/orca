@@ -78,7 +78,7 @@ export function sendStructuredAgentSessionMessage(
     return null
   }
   input.onCreated?.(entry.clientMessageId)
-  const sent = dispatchStructuredAgentSessionSend(entry, input.target)
+  const sent = dispatchStructuredAgentSessionSend(entry, input.target, input.canIssue)
   claimStructuredAgentSessionSendChain(input.sessionId, sent.outcome)
   return sent
 }
@@ -176,7 +176,7 @@ function createSendReservation(
       const dispatch = (pending: StructuredAgentSessionPendingSend) => {
         sent = true
         reservations.delete(entry.clientMessageId)
-        const sending = dispatchStructuredAgentSessionSend(pending, target)
+        const sending = dispatchStructuredAgentSessionSend(pending, target, input.canIssue)
         void sending.settlement.then(settleReservation)
         return sending
       }

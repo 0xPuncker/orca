@@ -1,9 +1,10 @@
-import { useEffect, useMemo, useState } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { create } from 'zustand'
 import {
   EMPTY_PLUGIN_COMPOSER_SELECTION_SNAPSHOT,
   isNonEmptyComposerSelection,
   resolvePushedComposerSelection,
+  PLUGIN_COMPOSER_SELECTION_UNSTABLE,
   type PluginComposerSelection,
   type PluginComposerSelectionResolveRequest,
   type PluginComposerSelectionSnapshot
@@ -203,4 +204,82 @@ export function useWorkspacePluginComposerSelection(
     return hookState.selection
   }
   return pushed
+}
+
+/** Recheck the outgoing agent after asynchronous send preparation. */
+export function usePluginComposerSendGuard(
+  target: PluginComposerWorkspaceTarget,
+  activeAgent: string,
+  alive: { current: boolean }
+) {
+  const latest = useRef({ target, activeAgent })
+  const expectedTarget = JSON.stringify(target)
+  useLayoutEffect(() => {
+    latest.current = { target, activeAgent }
+  }, [target, activeAgent])
+  return useCallback(
+    async (agent: string, explicitlyTargeted = false): Promise<() => boolean> => {
+      const contextMatches = () => JSON.stringify(latest.current.target) === expectedTarget
+      const agentMatches = () => explicitlyTargeted || latest.current.activeAgent === activeAgent
+      for (let attempt = 0; attempt < 3; attempt++) {
+        const readSnapshot = window.api?.plugins?.composerSelectionState
+        if (readSnapshot) {
+          try {
+            const fresh = await readSnapshot()
+            usePluginComposerSelectionStore.setState((state) =>
+              fresh.version > state.snapshot.version ? { snapshot: fresh } : state
+            )
+          } catch {
+            // A disconnected plugin host keeps its last known snapshot.
+          }
+        }
+        const snapshot = usePluginComposerSelectionStore.getState().snapshot
+        if (!snapshot.hasResolverHook && Object.keys(snapshot.selections).length === 0) {
+          return () => snapshot === usePluginComposerSelectionStore.getState().snapshot
+        }
+        if (!alive.current || !contextMatches()) {
+          return () => false
+        }
+        const current = latest.current.target
+        let selection = resolvePushedComposerSelection(snapshot.selections, current)
+        if (snapshot.hasResolverHook && window.api?.plugins?.resolveComposerSelection) {
+          try {
+            selection = await window.api.plugins.resolveComposerSelection(current)
+          } catch (error) {
+            if (String(error).includes(PLUGIN_COMPOSER_SELECTION_UNSTABLE)) {
+              return () => false
+            }
+            // Resolver failure leaves the pushed policy in effect.
+          }
+        }
+        if (readSnapshot) {
+          try {
+            const fresh = await readSnapshot()
+            usePluginComposerSelectionStore.setState((state) =>
+              fresh.version > state.snapshot.version ? { snapshot: fresh } : state
+            )
+          } catch {
+            // Resolver and snapshot failures retain the last known policy.
+          }
+        }
+        if (
+          !alive.current ||
+          !contextMatches() ||
+          snapshot !== usePluginComposerSelectionStore.getState().snapshot
+        ) {
+          continue
+        }
+        const enforcing = selection?.mode === 'enforce' && !!selection.allow?.length
+        const allowed = !enforcing || (agentMatches() && selection?.allow?.includes(agent) === true)
+        return () =>
+          allowed &&
+          alive.current &&
+          contextMatches() &&
+          (!enforcing || agentMatches()) &&
+          snapshot === usePluginComposerSelectionStore.getState().snapshot
+      }
+      return () => false
+    },
+    [activeAgent, alive, expectedTarget]
+  )
 }

@@ -59,6 +59,46 @@ describe('structured agent session message sender', () => {
     vi.useRealTimers()
   })
 
+  it('rechecks policy after upload and returns the refused message', async () => {
+    let allow = true
+    let finish!: () => void
+    const pending = sendStructuredAgentSessionMessage({
+      sessionId: SESSION,
+      target,
+      text: 'keep draft',
+      canIssue: async () => () => allow,
+      prepareAttachments: (input) =>
+        new Promise((resolve) => {
+          finish = () => resolve(input)
+        })
+    })!
+    await flush()
+    allow = false
+    finish()
+    await flush()
+    expect(await pending.outcome).toBe('returned')
+    expect(sendCalls()).toBe(0)
+    expect(mocks.handBack).toHaveBeenCalledOnce()
+  })
+
+  it('issues one allowed send and does not retract it after policy changes', async () => {
+    const calls = deferredCalls()
+    let allow = true
+    const pending = sendStructuredAgentSessionMessage({
+      sessionId: SESSION,
+      target,
+      text: 'send once',
+      canIssue: async () => () => allow
+    })!
+    await flush()
+    expect(sendCalls()).toBe(1)
+    allow = false
+    calls[0]!.resolve(okSubmission(pending.clientMessageId, 'accepted'))
+    expect(await pending.outcome).toBe('recorded')
+    expect(sendCalls()).toBe(1)
+    expect(mocks.handBack).not.toHaveBeenCalled()
+  })
+
   it('holds a message for a shared agent’s away host with no status probe or fence read first', async () => {
     vi.stubGlobal('window', {
       api: {

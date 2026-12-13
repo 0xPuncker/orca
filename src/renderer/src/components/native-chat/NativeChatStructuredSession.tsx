@@ -155,7 +155,7 @@ export function NativeChatStructuredSession(props: Omit<NativeChatStructuredView
   // An owned prompt keeps its card; otherwise a missing program leaves the composer disabled.
   const sessionActive = hostExecution.phase === 'ready' || controller.turnId !== null
   const installLayout = viewState.kind === 'empty' ? 'hero' : 'strip'
-  const harnessSwitch = usePluginAwareHarnessSwitch({
+  const { harnessSwitch, composerSendGuard } = usePluginAwareHarnessSwitch({
     sessionId: props.sessionId,
     target: props.target,
     activeAgent,
@@ -198,6 +198,7 @@ export function NativeChatStructuredSession(props: Omit<NativeChatStructuredView
     optionPickerRequest,
     setOptionPickerRequest,
     harnessSwitch,
+    composerSendGuard,
     onError: reportComposerError,
     reveal: submits,
     sendBlockedReason: hostSendGate.sendBlockedReason ?? install.sendBlockedReason
