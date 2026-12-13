@@ -275,6 +275,7 @@ export function useNativeChatHarnessSwitch(args: {
     picked,
     manualOverrideSignature,
     pluginSelection,
+    pluginSignature,
     queuedSwitchAgent,
     target,
     worktreeId,
