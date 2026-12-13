@@ -70,6 +70,8 @@ export type NativeChatHarnessSwitchControl = {
   policyMode?: PluginComposerSelectionMode
   /** Short reason supplied by the plugin for its policy selection/restriction. */
   policyReason?: string
+  /** True while an explicit pick wins under the current plugin policy. */
+  manualPolicyOverride?: boolean
   /** True when the current pending switch was supplied by an active plugin rather than a manual pick. */
   policyDriven?: boolean
 }
@@ -249,6 +251,9 @@ export function useNativeChatHarnessSwitch(args: {
               ...(pluginSelection.reason ? { policyReason: pluginSelection.reason } : {})
             }
           : {}),
+      ...(manualOverrideSignature && manualOverrideSignature === pluginSignature
+        ? { manualPolicyOverride: true }
+        : {}),
       ...(resolved.source === 'plugin' && current ? { policyDriven: true } : {}),
       ...(sendReleased
         ? {

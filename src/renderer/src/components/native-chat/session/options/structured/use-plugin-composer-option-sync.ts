@@ -26,8 +26,10 @@ export function usePluginComposerOptionSync(args: {
   pluginSelection: PluginComposerSelection | null
   optionsSurface: SessionOptionsSurface | null
   optionSnapshot: readonly SessionOptionDescriptor[]
+  manualPolicyOverride?: boolean
 }): void {
-  const { activeAgent, pluginSelection, optionsSurface, optionSnapshot } = args
+  const { activeAgent, pluginSelection, optionsSurface, optionSnapshot, manualPolicyOverride } =
+    args
   const appliedRef = useRef<{ signature: string; keys: Set<string> }>({
     signature: '',
     keys: new Set()
@@ -50,6 +52,12 @@ export function usePluginComposerOptionSync(args: {
       if (satisfied) {
         appliedRef.current.keys.add(`${id}:${value}`)
       }
+    }
+    if (manualPolicyOverride) {
+      for (const [id, value] of writes) {
+        appliedRef.current.keys.add(`${id}:${value}`)
+      }
+      return
     }
     const pending = writes.filter(
       ([id, value, satisfied]) => !satisfied && !appliedRef.current.keys.has(`${id}:${value}`)
@@ -74,7 +82,14 @@ export function usePluginComposerOptionSync(args: {
     return () => {
       cancelled = true
     }
-  }, [activeAgent, optionSnapshot, optionsSurface, pluginSelection, signature])
+  }, [
+    activeAgent,
+    manualPolicyOverride,
+    optionSnapshot,
+    optionsSurface,
+    pluginSelection,
+    signature
+  ])
 }
 
 export function usePluginAwareHarnessSwitch(
@@ -88,8 +103,12 @@ export function usePluginAwareHarnessSwitch(
 } {
   const target = usePluginComposerWorkspaceTarget(args.worktreeId ?? null)
   const selection = useWorkspacePluginComposerSelection(target)
-  usePluginComposerOptionSync({ ...args, pluginSelection: selection })
   const harnessSwitch = useNativeChatHarnessSwitch({ ...args, pluginSelection: selection })
+  usePluginComposerOptionSync({
+    ...args,
+    pluginSelection: selection,
+    manualPolicyOverride: harnessSwitch?.manualPolicyOverride
+  })
   const alive = useNativeChatPaneMountedRef()
   const composerSendGuard = usePluginComposerSendGuard(target, args.activeAgent, alive)
   return { harnessSwitch, composerSendGuard }
