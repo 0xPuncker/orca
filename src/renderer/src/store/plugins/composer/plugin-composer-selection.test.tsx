@@ -202,4 +202,3 @@ it('does not restrict an implicit send across an agent switch in advisory mode',
   unmount()
   resetPluginComposerSelectionWatchForTests()
 })
-
