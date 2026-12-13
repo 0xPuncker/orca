@@ -91,6 +91,38 @@ it.each([
           {
             name: 'synthetic-recovery-diagnostics',
             setup(build) {
+              build.onLoad(
+                { filter: /bot-home-(?:prepare-worker|recovery-files)\.ts$/ },
+                (args) => {
+                  const source = readFileSync(args.path, 'utf8')
+                  const before = `after.nlink !== before.nlink
+        ) {
+          refused()`
+                  const generic = `after.nlink !== before.nlink
+    ) {
+      refused()`
+                  const diagnostic = `console.error('[synthetic identity mismatch]', path.split('/').pop(), ['dev', 'ino', 'uid', 'mode', 'nlink'].filter((key) => after[key] !== before[key]).join(','))`
+                  if (source.includes(before)) {
+                    return {
+                      contents: source.replace(
+                        before,
+                        before.replace('refused()', `${diagnostic}; refused()`)
+                      ),
+                      loader: 'ts'
+                    }
+                  }
+                  if (source.includes(generic)) {
+                    return {
+                      contents: source.replace(
+                        generic,
+                        generic.replace('refused()', `${diagnostic}; refused()`)
+                      ),
+                      loader: 'ts'
+                    }
+                  }
+                  throw new Error('test identity diagnostic seam changed')
+                }
+              )
               build.onLoad({ filter: /profile-state-writer-worker-entry\.ts$/ }, (args) => {
                 const source = readFileSync(args.path, 'utf8')
                 const before = `} catch {
