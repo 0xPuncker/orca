@@ -5,8 +5,40 @@ import type { ProfileStateDomainPatch } from '../documents/profile-state-domain-
 import { ProfileStateWriterConnection } from './profile-state-writer-connection'
 import './profile-state-writer-worker-path'
 import './profile-state-writer-errors'
+import type { BoundBotFolderRenameIntent } from '../../../bots/bot-folder-rename-intent'
+import type { BotHomeRecoveryRecord } from './profile-state-writer-protocol'
 
 export class ProfileStateWriteWorkerClient extends ProfileStateWriterConnection {
+  prepareBotHomeRename(
+    root: string,
+    helper: string,
+    credentialRoot: string,
+    intent: BoundBotFolderRenameIntent
+  ): Promise<number> {
+    return this.dispatch({
+      command: 'prepare-bot-home-rename',
+      root,
+      helper,
+      credentialRoot,
+      intent
+    }).then((response) => response.revision)
+  }
+  recoverBotHomes(
+    root: string,
+    profileId: string,
+    helper: string,
+    credentialRoot: string,
+    records: BotHomeRecoveryRecord[]
+  ): Promise<number> {
+    return this.dispatch({
+      command: 'recover-bot-homes',
+      root,
+      profileId,
+      helper,
+      credentialRoot,
+      records
+    }).then((response) => response.revision)
+  }
   assertWritable(): void {
     this.assertDispatchable()
   }

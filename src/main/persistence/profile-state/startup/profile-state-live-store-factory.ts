@@ -29,6 +29,7 @@ const STARTUP_BACKUP_TIMEOUT_MS = 30_000
 export async function createLiveProfileStateStore(
   options: ProfileStateStoreFactoryOptions & {
     assignOnboardingAgentSurfaceCohort?: () => OnboardingAgentSurfaceCohort
+    botHomeRecovery?: { root: string; credentialRoot: string; helper: string }
   },
   workerOptions: ProfileStateWorkerAuthorityOptions = {}
 ): Promise<ProfileStateStoreFactoryResult> {
@@ -69,24 +70,45 @@ export async function createLiveProfileStateStore(
       initial.takeParsedState || hydratedParsed !== undefined
         ? { authority, takeParsedState: () => hydratedParsed }
         : { authority, serializedState }
-    return {
-      ...prepared,
-      store: new Store({
-        dataFile: options.dataFile,
-        storageAuthority: options.storageAuthority,
-        initializeHomeWorkspace: options.initializeHomeWorkspace,
-        // The loader enrolls only a profile with no stored document, minting its identity on this
-        // launch; a first boot that published its empty database but never committed counts.
-        assignOnboardingAgentSurfaceCohort: options.assignOnboardingAgentSurfaceCohort,
-        profileStateAuthority: authority,
-        protectedSecrets,
-        skipLayoutOwnerLoadRepairs,
-        initialAuthorityState: {
-          ...initialAuthorityState,
-          unboundPaneAliases: initial.unboundPaneAliases
-        }
+    const store = new Store({
+      dataFile: options.dataFile,
+      storageAuthority: options.storageAuthority,
+      initializeHomeWorkspace: options.initializeHomeWorkspace,
+      // The loader enrolls only a profile with no stored document, minting its identity on this
+      // launch; a first boot that published its empty database but never committed counts.
+      assignOnboardingAgentSurfaceCohort: options.assignOnboardingAgentSurfaceCohort,
+      profileStateAuthority: authority,
+      protectedSecrets,
+      skipLayoutOwnerLoadRepairs,
+      initialAuthorityState: {
+        ...initialAuthorityState,
+        unboundPaneAliases: initial.unboundPaneAliases
+      }
+    })
+    if (options.botHomeRecovery) {
+      const workspaces = store.getFolderWorkspaces()
+      const records = store.getBots().flatMap((bot) => {
+        const workspace = workspaces.find((entry) => entry.id === bot.folderWorkspaceId)
+        return workspace && bot.folder && bot.folderWorkspaceId
+          ? [
+              {
+                botId: bot.id,
+                workspaceId: bot.folderWorkspaceId,
+                folder: bot.folder,
+                workspacePath: workspace.folderPath
+              }
+            ]
+          : []
       })
+      await authority.recoverBotHomes(
+        options.botHomeRecovery.root,
+        options.profileId,
+        options.botHomeRecovery.helper,
+        options.botHomeRecovery.credentialRoot,
+        records
+      )
     }
+    return { ...prepared, store }
   } catch (error) {
     try {
       await authority.close()

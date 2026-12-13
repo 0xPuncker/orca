@@ -9,7 +9,8 @@ import {
   type BotHomeSave,
   saveHomePermissionFollowed,
   requireStoredBot,
-  saveBotHomeChange
+  saveBotHomeChange,
+  visibleBotHomes
 } from './bot-controller-store'
 // The bots on this computer, each homed in a folder workspace of the hidden Bots project group.
 import { BOT_IMPORT_REPLY_FILE } from '../../shared/bots/bot-import'
@@ -101,7 +102,7 @@ export class BotController {
   }
 
   list(): Bot[] {
-    return this.deps.getStore()?.getBots?.() ?? []
+    return visibleBotHomes(this.deps.getStore()?.getBots?.())
   }
 
   /** A fresh Generate can recover a lost profile save. A concurrent catalog change keeps its original guard. */

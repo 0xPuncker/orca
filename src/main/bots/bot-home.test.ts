@@ -4,11 +4,14 @@ import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import type { Bot } from '../../shared/bot-types'
 import { botFolderName } from '../../shared/bots/bot-folder-name'
+import { markImmutableBotSnapshot } from '../../shared/bots/bot-lookup-index'
 import { templateBotFolderName } from '../../shared/bots/bot-template-view'
 import {
   assertBotOwnsHome,
+  botHomeFolder,
   botsRootFolder,
   isBotsProjectGroup,
+  visibleBotHomes,
   localBotHomeFilesystem as fs,
   sharedAvatarBotsRoot,
   writeBotHome
@@ -47,6 +50,28 @@ describe('bot home', () => {
 
   afterEach(async () => {
     await rm(root, { recursive: true, force: true })
+  })
+
+  it('never resolves the coordination directory as a bot home', () => {
+    for (const folder of [
+      '.orca-coordination',
+      '.ORCA-COORDINATION.',
+      'nested/.orca-coordination'
+    ]) {
+      expect(() => botHomeFolder({ folder }, root)).toThrow('bot_home_reserved_folder')
+    }
+    expect(botHomeFolder({ folder: 'orca-coordination' }, root)).toBe(
+      join(root, 'orca-coordination')
+    )
+    expect(botFolderName('.orca-coordination')).toBe('orca-coordination')
+    const valid = makeBot()
+    const reserved = makeBot({ folder: '.orca-coordination' })
+    const snapshot = markImmutableBotSnapshot([valid, reserved])
+    const shown = visibleBotHomes(snapshot)
+    expect(shown).toEqual([valid])
+    expect(visibleBotHomes(snapshot)).toBe(shown)
+    const ordinary = markImmutableBotSnapshot([valid])
+    expect(visibleBotHomes(ordinary)).toBe(ordinary)
   })
 
   it('writes the soul, memory and agent pointer files', async () => {
