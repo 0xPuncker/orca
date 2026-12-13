@@ -13,6 +13,9 @@ import type {
   ProfileStateStoreFactoryResult
 } from './profile-state-store-factory'
 import { createLiveProfileStateStore } from './profile-state-live-store-factory'
+import { botsRootFolder } from '../../../bots/bot-home'
+import { botToolCredentialsRoot } from '../../../bots/bot-tool-credentials'
+import { journalLegacyFileLockPath } from '../../../native-chat/agent-session-journal/journal-native-helper-path'
 
 /** Reclaims the ~15-20 MB writer isolate inside desktop Main's V8 cage after idle periods (~22 ms reopen). */
 export const DESKTOP_PROFILE_WRITER_IDLE_STOP_MS = 120_000
@@ -67,7 +70,12 @@ export async function createProfileStateStoreForStartup(
   const result = await createLiveProfileStateStore(
     {
       ...options,
-      assignOnboardingAgentSurfaceCohort
+      assignOnboardingAgentSurfaceCohort,
+      botHomeRecovery: {
+        root: botsRootFolder(),
+        credentialRoot: botToolCredentialsRoot(),
+        helper: await journalLegacyFileLockPath().catch(() => '')
+      }
     },
     {
       onSaveDelayChanged: options.onPersistenceSaveDelayChanged,
