@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto'
-import { execFileSync, spawn } from 'node:child_process'
+import { execFileSync, spawn, spawnSync } from 'node:child_process'
 import { build } from 'esbuild'
 import {
   existsSync,
@@ -46,6 +46,7 @@ vi.mock('../persistence/profile-state/writer/profile-state-writer-worker-path', 
 
 it.each([
   'before',
+  'large-metadata',
   'after',
   'conflict',
   'credential',
@@ -199,6 +200,17 @@ it.each([
       }
       await writeBotHome(localBotHomeFilesystem, old, bot)
       writeFileSync(join(old, 'items-sentinel'), 'preserved')
+      if (commit === 'large-metadata') {
+        const body = {
+          id: bot.id,
+          members: Array.from({ length: 200 }, (_, index) => ({
+            id: `member-${index}`,
+            name: 'synthetic-person'
+          }))
+        }
+        writeFileSync(join(old, 'bot.json'), JSON.stringify(body))
+        expect(statSync(join(old, 'bot.json')).size).toBeGreaterThan(4096)
+      }
       await store.flushPendingOrThrowAsync()
       const secondProfile = join(root, 'second-profile')
       if (commit === 'worker-stop' || commit === 'worker-stop-after-move') {
@@ -304,7 +316,11 @@ it.each([
         const stopped = client.abort()
         const key = createHash('sha256').update(bot.id).digest('hex')
         const lock = join(coordination.path, 'bot-home-admission', `${key}.lock`)
-        const marker = join(coordination.path, 'bot-home-admission', `${key}.marker`)
+        const marker = join(
+          coordination.path,
+          'bot-home-admission',
+          `${key}.${intent.generation}.marker`
+        )
         const rival = await new Promise<{ code: number | null; output: string }>(
           (resolve, reject) => {
             const child = spawn(
@@ -366,7 +382,11 @@ it.each([
       }
       client = undefined
       const key = createHash('sha256').update(bot.id).digest('hex')
-      const marker = join(coordination.path, 'bot-home-admission', `${key}.marker`)
+      const marker = join(
+        coordination.path,
+        'bot-home-admission',
+        `${key}.${intent.generation}.marker`
+      )
       if (commit === 'marker-stage') {
         linkSync(marker, `${marker}.${intent.generation}.stage`)
       }
@@ -486,6 +506,7 @@ it.each([
       const restored = reopened.getBots().find((entry) => entry.id === bot.id)
       const before =
         commit === 'before' ||
+        commit === 'large-metadata' ||
         commit === 'marker-stage' ||
         commit === 'intent-stage' ||
         commit === 'intent-stage-only' ||
@@ -533,6 +554,59 @@ it.each([
       expect(statSync(expected, { bigint: true }).ino).toBe(identity.ino)
       expect(readFileSync(join(expected, 'items-sentinel'), 'utf8')).toBe('preserved')
       expect(existsSync(before ? next : old)).toBe(false)
+      if (commit === 'before') {
+        await reopened.freezeWritesAsync()
+        const nextAuthority = new ProfileStateSqliteAuthority(
+          profileStateDatabaseFile(testState.dir),
+          'persistence-test'
+        )
+        nextAuthority.readInitialState().takeParsedState?.()
+        client = new ProfileStateWriteWorkerClient(nextAuthority.retireForWorker(), {
+          workerPath: writer.path
+        })
+        await client.ready
+        const secondIntent = {
+          ...intent,
+          newFolder: 'another',
+          generation: createHash('sha256').update('second-synthetic-operation').digest('hex')
+        }
+        await client.prepareBotHomeRename(
+          botsRoot,
+          program,
+          join(root, 'credentials'),
+          secondIntent
+        )
+        const later = join(botsRoot, 'another')
+        expect(statSync(later, { bigint: true }).ino).toBe(identity.ino)
+        const oldMarker = join(
+          coordination.path,
+          'bot-home-admission',
+          `${key}.${intent.generation}.marker`
+        )
+        const lock = join(coordination.path, 'bot-home-admission', `${key}.lock`)
+        const late = spawnSync(
+          program,
+          [
+            '--guarded-rename',
+            lock,
+            oldMarker,
+            botFolderRenameOperationToken(intent),
+            old,
+            next,
+            String(identity.dev),
+            String(identity.ino),
+            'forward'
+          ],
+          { input: 'commit\n', encoding: 'utf8' }
+        )
+        expect(late.status).toBe(4)
+        expect(statSync(later, { bigint: true }).ino).toBe(identity.ino)
+        await client.abort()
+        client = undefined
+        reopened = (await start()).store
+        expect(statSync(old, { bigint: true }).ino).toBe(identity.ino)
+        expect(existsSync(later)).toBe(false)
+      }
     } finally {
       if (stoppedPid !== undefined) {
         try {

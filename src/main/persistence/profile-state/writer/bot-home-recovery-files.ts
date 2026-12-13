@@ -47,7 +47,7 @@ export function secureRead(path: string, privateFile = true, links = 1n): string
     if (
       !before.isFile() ||
       before.nlink !== links ||
-      before.size > 4096n ||
+      before.size > (privateFile ? 4096n : 16n * 1024n * 1024n) ||
       before.dev !== named.dev ||
       before.ino !== named.ino ||
       before.uid !== BigInt(process.getuid?.() ?? -1) ||

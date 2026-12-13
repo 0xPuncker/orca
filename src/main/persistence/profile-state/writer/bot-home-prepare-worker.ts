@@ -156,7 +156,7 @@ export function prepareBotHomeRename(
   }
   const key = createHash('sha256').update(intent.botId).digest('hex')
   const lock = join(admission, `${key}.lock`),
-    marker = join(admission, `${key}.marker`)
+    marker = join(admission, `${key}.${intent.generation}.marker`)
   assertLocalVolume(runNative, program, lock, rootInfo.uid, rootInfo.dev)
   const { db, path: dbPath, info: dbInfo } = openCoordinationDatabase(coordination, rootInfo.uid)
   if (dbInfo.dev !== rootInfo.dev) {

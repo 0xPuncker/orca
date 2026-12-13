@@ -223,7 +223,7 @@ export function recoverBotHomes(
       const key = createHash('sha256').update(intent.botId).digest('hex')
       const parent = join(coordination, 'bot-home-admission')
       const lock = join(parent, `${key}.lock`),
-        marker = join(parent, `${key}.marker`)
+        marker = join(parent, `${key}.${intent.generation}.marker`)
       const rollback = join(parent, `${key}.${intent.generation}.rollback`)
       const markerBody = `${botFolderRenameOperationToken(intent)}\n${old}\n${next}\n${intent.identity.device}\n${intent.identity.inode}\nforward\n`
       settlePublishedStage(marker, `${marker}.${intent.generation}.stage`, markerBody)
