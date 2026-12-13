@@ -34497,6 +34497,7 @@
       "unavailableOnPage": "Not available on this page"
     },
     "router": {
+      "cachedUsage": "Usage reflects the last check.",
       "loading": "Loading router status…",
       "name": "0xRouter",
       "openPanel": "Open full panel",

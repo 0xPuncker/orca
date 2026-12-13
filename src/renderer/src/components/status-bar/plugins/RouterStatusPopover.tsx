@@ -118,6 +118,9 @@ export function RouterStatusPopover({
           <>
             <RouterStatusFrame pluginKey={pluginKey} onEscape={() => setOpen(false)} />
             <div className="border-t border-border p-2">
+              <p className="px-2 pb-1 text-2xs text-muted-foreground">
+                {t('statusBar.router.cachedUsage', 'Usage reflects the last check.')}
+              </p>
               <Button
                 variant="ghost"
                 size="sm"
