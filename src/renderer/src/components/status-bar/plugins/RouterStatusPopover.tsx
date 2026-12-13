@@ -57,7 +57,7 @@ function RouterStatusFrame({
     )
   }
   return (
-    <div className="flex h-64 min-h-0 w-full min-w-0 overflow-hidden">
+    <div className="flex h-64 min-h-0 w-full min-w-0 overflow-hidden [&>iframe]:min-w-0 [&>webview]:min-w-0">
       <PluginFrameView
         key={frameKey}
         frameRef={frameRef}

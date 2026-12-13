@@ -103,7 +103,12 @@ export function usePluginFrameHost(options: {
     if (element instanceof HTMLIFrameElement) {
       const handler = createPluginFrameMessageHandler(hostOptions)
       const onMessage = (event: MessageEvent): void => {
-        if (visibleRef.current && onEscapeRef.current && event.source === getFrameWindow()) {
+        if (
+          visibleRef.current &&
+          onEscapeRef.current &&
+          event.source &&
+          event.source === getFrameWindow()
+        ) {
           const envelope = readPluginEnvelope(event.data)
           if (
             envelope?.kind === 'evt' &&
