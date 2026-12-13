@@ -4,6 +4,7 @@ import { lstat, mkdir, open, realpath } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
 import { acquireJournalLegacyFileLock } from '../native-chat/agent-session-journal/journal-legacy-file-lock'
 import { readBotFolderRenameIntent } from './bot-folder-rename-intent'
+import { BOT_HOME_COORDINATION_DIRECTORY } from './bot-home-coordination-name'
 
 export type BotHomeRootIdentity = { device: string; inode: string }
 
@@ -35,7 +36,7 @@ export async function resolveBotHomeCoordinationRoot(
     if (expected && (identity.device !== expected.device || identity.inode !== expected.inode)) {
       throw new Error('bot_home_root_mismatch')
     }
-    return { path: join(physical, '.orca-coordination'), identity }
+    return { path: join(physical, BOT_HOME_COORDINATION_DIRECTORY), identity }
   } finally {
     await opened.close()
   }
