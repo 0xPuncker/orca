@@ -1,6 +1,8 @@
+import { useNativeChatPaneMountedRef } from '@/components/native-chat/pane/ownership/native-chat-pane-lifetime'
 import { useNativeChatHarnessSwitch } from './use-native-chat-harness-switch'
 import {
   usePluginComposerWorkspaceTarget,
+  usePluginComposerSendGuard,
   useWorkspacePluginComposerSelection
 } from '@/store/plugins/composer/plugin-composer-selection'
 import { useEffect, useRef } from 'react'
@@ -46,8 +48,9 @@ export function usePluginComposerOptionSync(args: {
       appliedRef.current = { signature, keys: new Set() }
     }
     const writes = computePluginSameAgentOptionWrites(pluginSelection, activeAgent, optionSnapshot)
+    const modelChanging = writes.some(([id, , satisfied]) => id === 'model' && !satisfied)
     for (const [id, value, satisfied] of writes) {
-      if (satisfied) {
+      if (satisfied && (id !== 'effort' || !modelChanging)) {
         appliedRef.current.keys.add(`${id}:${value}`)
       }
     }
@@ -58,7 +61,10 @@ export function usePluginComposerOptionSync(args: {
       return
     }
     const pending = writes.filter(
-      ([id, value, satisfied]) => !satisfied && !appliedRef.current.keys.has(`${id}:${value}`)
+      ([id, value, satisfied]) =>
+        !satisfied &&
+        (id !== 'effort' || !modelChanging) &&
+        !appliedRef.current.keys.has(`${id}:${value}`)
     )
     if (pending.length === 0) {
       return
@@ -95,7 +101,10 @@ export function usePluginAwareHarnessSwitch(
     optionsSurface: SessionOptionsSurface | null
     optionSnapshot: readonly SessionOptionDescriptor[]
   }
-): ReturnType<typeof useNativeChatHarnessSwitch> {
+): {
+  harnessSwitch: ReturnType<typeof useNativeChatHarnessSwitch>
+  composerSendGuard: (agent: string, explicitlyTargeted?: boolean) => Promise<() => boolean>
+} {
   const target = usePluginComposerWorkspaceTarget(args.worktreeId ?? null)
   const selection = useWorkspacePluginComposerSelection(target)
   const harnessSwitch = useNativeChatHarnessSwitch({ ...args, pluginSelection: selection })
@@ -104,5 +113,7 @@ export function usePluginAwareHarnessSwitch(
     pluginSelection: selection,
     manualPolicyOverride: harnessSwitch?.manualPolicyOverride
   })
-  return harnessSwitch
+  const alive = useNativeChatPaneMountedRef()
+  const composerSendGuard = usePluginComposerSendGuard(target, args.activeAgent, alive)
+  return { harnessSwitch, composerSendGuard }
 }
