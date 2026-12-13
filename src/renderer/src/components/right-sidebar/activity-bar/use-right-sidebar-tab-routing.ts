@@ -3,6 +3,7 @@ import { useAppStore } from '@/store/index'
 import type { ActiveRightSidebarTab } from '../../../../../shared/ui-chrome/ui-chrome-types'
 import type { PluginPanelsFetchStatus } from '@/store/plugins/catalog/plugin-contribution-catalog'
 import { normalizeRightSidebarRoute } from '@/store/slices/right-sidebar/right-sidebar-route'
+import { recoverRouterStatusRoute } from './router-status-route'
 import { resolveRightSidebarEffectiveTab } from './right-sidebar-effective-tab'
 import { useInstalledPluginRouteReconciliation } from '../plugin-panels/use-installed-plugin-route-reconciliation'
 import type { ActivityBarItem } from './activity-bar-buttons'
@@ -44,7 +45,11 @@ export function useRightSidebarTabRouting({
   const lastRightSidebarRouteRequestIdRef = useRef(seenRouteRequestId ?? rightSidebarRouteRequestId)
 
   // Preserve stored routes when hidden; folder effective-tab memory keeps parent overviews, while authoritative installed-panel keys discard uninstalled plugin routes.
-  const normalizedActiveTab = normalizeRightSidebarRoute(rightSidebarTab, {
+  const restoredTab =
+    pluginSystemEnabled && pluginFetchStatus === 'ready'
+      ? recoverRouterStatusRoute(rightSidebarTab, visibleItems, installedPluginTabKeys)
+      : rightSidebarTab
+  const normalizedActiveTab = normalizeRightSidebarRoute(restoredTab, {
     installedPluginTabKeys:
       pluginSystemEnabled && pluginFetchStatus === 'ready' ? installedPluginTabKeys : undefined
   }).rightSidebarTab

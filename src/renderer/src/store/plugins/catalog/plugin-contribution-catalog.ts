@@ -7,6 +7,9 @@ import type {
   PluginHostPanel
 } from '../../../../../shared/plugins/plugin-list-entry'
 import { disambiguatedPluginNames } from '../../../components/plugins/presentation/plugin-name-disambiguation'
+import { selectStatusRouter, ROUTER_KEYS } from '../status-bar/router-status-selection'
+import { usePluginStatusBarStore } from '../status-bar/plugin-status-bar-overrides'
+import type { PluginStatusBarOverrides } from '../../../../../shared/plugins/contributions/plugin-status-bar-state'
 import type { Translate } from '../../../i18n/use-translate'
 
 /** A panel contribution from an enabled plugin, flattened for sidebar use. */
@@ -229,12 +232,31 @@ export function usePluginListDerived<T>(derive: (plugins: readonly PluginHostLis
 
 /** Panels need no worker, so they stay available while it is idle or restarting. */
 export function collectActivePluginPanels(
-  plugins: readonly PluginHostListEntry[]
+  plugins: readonly PluginHostListEntry[],
+  overrides: PluginStatusBarOverrides = {}
 ): ActivePluginPanel[] {
+  const live = plugins.filter(isLivePlugin)
+  const router =
+    selectStatusRouter(live, overrides) ??
+    ROUTER_KEYS.map((key) =>
+      live.find(
+        (plugin) =>
+          plugin.pluginKey === key && plugin.panels.some((panel) => panel.id === '0xrouter')
+      )
+    ).find(Boolean)
   return plugins
     .filter(isLivePlugin)
     .flatMap((plugin) =>
-      plugin.panels.map((panel) => fromPlugin(plugin, panel, installedPluginDisplayNames(plugins)))
+      plugin.panels
+        .filter(
+          (panel) =>
+            !(
+              ROUTER_KEYS.some((key) => key === plugin.pluginKey) &&
+              (panel.id === '0xrouter-status' ||
+                (panel.id === '0xrouter' && router && router.pluginKey !== plugin.pluginKey))
+            )
+        )
+        .map((panel) => fromPlugin(plugin, panel, installedPluginDisplayNames(plugins)))
     )
 }
 
@@ -271,7 +293,12 @@ export function collectEditablePluginCommands(
 
 /** Panel contributions of enabled plugins, loading the list on first use. */
 export function usePluginPanels(): ActivePluginPanel[] {
-  return usePluginListDerived(collectActivePluginPanels)
+  const plugins = usePluginPanelsStore((state) => state.plugins)
+  const overrides = usePluginStatusBarStore((state) => state.overrides)
+  useEffect(() => {
+    ensurePluginPanelsLoaded()
+  }, [])
+  return useMemo(() => collectActivePluginPanels(plugins, overrides), [plugins, overrides])
 }
 
 /** Commands of enabled plugins, sharing the authoritative plugin-list refresh. */

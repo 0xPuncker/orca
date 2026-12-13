@@ -4,7 +4,10 @@ import {
   PLUGIN_FRAME_IPC_CHANNEL,
   PLUGIN_FRAME_KEY_CHANNEL
 } from '../../../../../shared/plugins/frames/plugin-frame-guest'
-import { pluginEvent } from '../../../../../shared/plugins/frames/plugin-protocol'
+import {
+  pluginEvent,
+  readPluginEnvelope
+} from '../../../../../shared/plugins/frames/plugin-protocol'
 import { pluginPanelPushSchema } from '../../../../../shared/plugins/workers/plugin-panel-bridge-protocol'
 import {
   createPluginFrameEnvelopeHandler,
@@ -36,6 +39,7 @@ export function usePluginFrameHost(options: {
   onUnresponsive: () => void
   /** The guest's WebContents went away under an unchanged document (closed, crashed). */
   onGuestGone?: () => void
+  onEscape?: () => void
   /** False while a kept panel is hidden: no pings, and nothing it sends counts as a user press. */
   visible?: boolean
 }): { onFrameLoad: () => void } {
@@ -53,12 +57,14 @@ export function usePluginFrameHost(options: {
   const [loadedFrameKey, setLoadedFrameKey] = useState<string | null>(null)
   const onUnresponsiveRef = useRef(options.onUnresponsive)
   const onGuestGoneRef = useRef(options.onGuestGone)
+  const onEscapeRef = useRef(options.onEscape)
   // Why a ref: main rotates sessions without replacing the document or its in-flight calls.
   const sessionTokenRef = useRef(sessionToken)
   const visibleRef = useRef(visible)
   useLayoutEffect(() => {
     onUnresponsiveRef.current = options.onUnresponsive
     onGuestGoneRef.current = options.onGuestGone
+    onEscapeRef.current = options.onEscape
     sessionTokenRef.current = sessionToken
     visibleRef.current = visible
   })
@@ -96,10 +102,29 @@ export function usePluginFrameHost(options: {
     }
     if (element instanceof HTMLIFrameElement) {
       const handler = createPluginFrameMessageHandler(hostOptions)
-      window.addEventListener('message', handler)
+      const onMessage = (event: MessageEvent): void => {
+        if (
+          visibleRef.current &&
+          onEscapeRef.current &&
+          event.source &&
+          event.source === getFrameWindow()
+        ) {
+          const envelope = readPluginEnvelope(event.data)
+          if (
+            envelope?.kind === 'evt' &&
+            envelope.event === FRAME_EVENTS.statusEscape &&
+            envelope.payload === null
+          ) {
+            onEscapeRef.current()
+            return
+          }
+        }
+        handler(event)
+      }
+      window.addEventListener('message', onMessage)
       return () => {
         active = false
-        window.removeEventListener('message', handler)
+        window.removeEventListener('message', onMessage)
       }
     }
     // A guest's `ipc-message` can only come from that guest, so the element is the sender check.
@@ -115,6 +140,23 @@ export function usePluginFrameHost(options: {
       // Trusted modifier chords: the preload saw these as real key presses in this guest.
       const chord = readPluginGuestMessage(event, PLUGIN_FRAME_KEY_CHANNEL)
       if (chord && visibleRef.current) {
+        if (
+          typeof chord.data === 'object' &&
+          chord.data !== null &&
+          'key' in chord.data &&
+          chord.data.key === 'Escape' &&
+          'metaKey' in chord.data &&
+          !chord.data.metaKey &&
+          'ctrlKey' in chord.data &&
+          !chord.data.ctrlKey &&
+          'altKey' in chord.data &&
+          !chord.data.altKey &&
+          'shiftKey' in chord.data &&
+          !chord.data.shiftKey
+        ) {
+          onEscapeRef.current?.()
+          return
+        }
         handle(pluginEvent(FRAME_EVENTS.editorKeydown, chord.data), {
           userActivation: true,
           transport: 'guest',
