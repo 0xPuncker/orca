@@ -2,36 +2,17 @@ import { createHash, randomUUID } from 'node:crypto'
 import { constants } from 'node:fs'
 import { lstat, mkdir, open, unlink } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
-import { z } from 'zod'
-import { lazyZodSchema } from '../../shared/schema/lazy-zod-schema'
 import { renameDirectoryNoReplace } from '../filesystem/rename-directory-no-replace'
+import {
+  parseBotFolderRenameIntent,
+  type BotFolderRenameIntent
+} from './bot-folder-rename-intent-codec'
+export {
+  parseBotFolderRenameIntent,
+  type BotFolderRenameIntent,
+  type BoundBotFolderRenameIntent
+} from './bot-folder-rename-intent-codec'
 
-const Folder = lazyZodSchema(() =>
-  z
-    .string()
-    .regex(/^[a-z0-9]+(?:-[a-z0-9]+)*$/)
-    .max(128)
-    .refine((value) => !/^(?:con|prn|aux|nul|com[1-9]|lpt[1-9])$/.test(value))
-    .refine((value) => !value.startsWith('group-'))
-)
-const Identity = lazyZodSchema(() =>
-  z.object({ device: z.string().regex(/^\d+$/), inode: z.string().regex(/^[1-9]\d*$/) }).strict()
-)
-const RenameIntent = lazyZodSchema(() =>
-  z
-    .object({
-      version: z.literal(1),
-      botId: z.string().min(1).max(256),
-      workspaceId: z.string().min(1).max(256),
-      oldFolder: Folder,
-      newFolder: Folder,
-      identity: Identity
-    })
-    .strict()
-    .refine((value) => value.oldFolder !== value.newFolder)
-)
-
-export type BotFolderRenameIntent = z.infer<typeof RenameIntent>
 export type FolderObservation =
   | { kind: 'missing' }
   | { kind: 'unknown' }
@@ -40,6 +21,14 @@ export type FolderObservation =
 export function botFolderRenameIntentPath(stateRoot: string, botId: string): string {
   const key = createHash('sha256').update(botId).digest('hex')
   return join(stateRoot, 'bot-folder-rename-intents', `${key}.json`)
+}
+
+export function botFolderRenameOperationToken(intent: BotFolderRenameIntent): string {
+  const parsed = parseBotFolderRenameIntent(intent)
+  if (parsed.version !== 2) {
+    throw new Error('bot_folder_intent_unbound')
+  }
+  return createHash('sha256').update(JSON.stringify(parsed)).digest('hex')
 }
 
 async function syncDirectory(path: string): Promise<void> {
@@ -56,7 +45,7 @@ export async function writeBotFolderRenameIntent(
   stateRoot: string,
   value: BotFolderRenameIntent
 ): Promise<void> {
-  const intent = RenameIntent.parse(value)
+  const intent = parseBotFolderRenameIntent(value)
   if (process.platform === 'win32') {
     throw new Error('bot_folder_intent_unsupported')
   }
@@ -132,7 +121,7 @@ export async function readBotFolderRenameIntent(
   } finally {
     await handle.close()
   }
-  const intent = RenameIntent.parse(JSON.parse(text))
+  const intent = parseBotFolderRenameIntent(JSON.parse(text))
   if (intent.botId !== botId) {
     throw new Error('bot_folder_intent_mismatch')
   }

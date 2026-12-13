@@ -167,6 +167,7 @@ int wmain(int argc, wchar_t **argv) {
 #include <fcntl.h>
 #include <libgen.h>
 #include <limits.h>
+#include <signal.h>
 #include <string.h>
 #include <strings.h>
 #include <sys/stat.h>
@@ -264,6 +265,47 @@ static int contains_coordination_folder(const char *path) {
   }
 }
 
+/* Pin the canonical parent so a later symlink swap cannot redirect a move. */
+static int guarded_parent(const char *path, char *name, size_t name_size) {
+  char path_for_dir[PATH_MAX], path_for_name[PATH_MAX], canonical[PATH_MAX];
+  if (snprintf(path_for_dir, sizeof path_for_dir, "%s", path) >= (int)sizeof path_for_dir ||
+      snprintf(path_for_name, sizeof path_for_name, "%s", path) >= (int)sizeof path_for_name ||
+      !realpath(dirname(path_for_dir), canonical) || contains_coordination_folder(canonical)) return -1;
+  const char *leaf = basename(path_for_name);
+  if (!*leaf || strcmp(leaf, ".") == 0 || strcmp(leaf, "..") == 0 ||
+      snprintf(name, name_size, "%s", leaf) >= (int)name_size) return -1;
+  int directory = open(canonical, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
+  if (directory < 0) return -1;
+  struct stat opened, named;
+  if (fstat(directory, &opened) || lstat(canonical, &named) || !S_ISDIR(opened.st_mode) ||
+      !S_ISDIR(named.st_mode) || opened.st_dev != named.st_dev || opened.st_ino != named.st_ino) {
+    close(directory); return -1;
+  }
+  return directory;
+}
+
+static int sync_guarded_parent(int fd) {
+#ifdef __APPLE__
+  return fcntl(fd, F_FULLFSYNC) == 0 || fsync(fd) == 0 ? 0 : -1;
+#else
+  return fsync(fd);
+#endif
+}
+
+#ifdef ORCA_JOURNAL_TEST_FAULTS
+static int pause_guarded(const char *point) {
+  const char *path = getenv("ORCA_TEST_GUARDED_PAUSE_FILE");
+  const char *requested = getenv("ORCA_TEST_GUARDED_PAUSE_POINT");
+  if (!path || strcmp(requested ? requested : "before", point) != 0) return 0;
+  int pause_fd = open(path, O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC | O_NOFOLLOW, 0600);
+  if (pause_fd < 0) return 1;
+  int failed = dprintf(pause_fd, "%ld\n", (long)getpid()) < 0 || fsync(pause_fd);
+  if (close(pause_fd)) failed = 1;
+  if (failed) return 1;
+  return raise(SIGSTOP) != 0;
+}
+#endif
+
 /* This process owns the lock until the syscall and directory sync complete. */
 static int guarded_rename(int argc, char **argv) {
   int invalidating = strcmp(argv[1], "--guarded-invalidate") == 0;
@@ -314,6 +356,9 @@ static int guarded_rename(int argc, char **argv) {
     int error = errno; close(fd); return fail_errno("lock", error == EAGAIN ? EBUSY : error, 6);
   }
   puts("locked"); fflush(stdout);
+#ifdef ORCA_JOURNAL_TEST_FAULTS
+  if (!invalidating && pause_guarded("before")) { close(fd); return fail("pause", "other", 8); }
+#endif
   char line[16];
   if (!fgets(line, sizeof line, stdin) || strcmp(line, "commit\n") != 0) {
     close(fd); return fail("commit", "missing", 8);
@@ -364,28 +409,46 @@ static int guarded_rename(int argc, char **argv) {
     if (puts("invalidated") == EOF || fflush(stdout) == EOF) { close(fd); return 8; }
     return close(fd) == 0 ? 0 : 5;
   }
-  if (lstat(argv[5], &source) || !S_ISDIR(source.st_mode) ||
-      (unsigned long long)source.st_dev != device || (unsigned long long)source.st_ino != inode) {
+  char source_name[PATH_MAX], target_name[PATH_MAX];
+  int source_parent = guarded_parent(argv[5], source_name, sizeof source_name);
+  int target_parent = guarded_parent(argv[6], target_name, sizeof target_name);
+  if (source_parent < 0 || target_parent < 0) {
+    if (source_parent >= 0) close(source_parent);
+    if (target_parent >= 0) close(target_parent);
     close(fd); return fail("identity", "changed", 4);
   }
-  if (sync_directory(argv[5]) || sync_directory(argv[6])) { close(fd); return 8; }
+  if (fstatat(source_parent, source_name, &source, AT_SYMLINK_NOFOLLOW) || !S_ISDIR(source.st_mode) ||
+      (unsigned long long)source.st_dev != device || (unsigned long long)source.st_ino != inode) {
+    close(source_parent); close(target_parent); close(fd); return fail("identity", "changed", 4);
+  }
+  if (sync_guarded_parent(source_parent) || sync_guarded_parent(target_parent)) {
+    close(source_parent); close(target_parent); close(fd); return fail("sync", "other", 8);
+  }
   int result;
 #ifdef __APPLE__
-  result = renamex_np(argv[5], argv[6], RENAME_EXCL);
+  result = renameatx_np(source_parent, source_name, target_parent, target_name, RENAME_EXCL);
 #elif defined(SYS_renameat2)
-  result = (int)syscall(SYS_renameat2, AT_FDCWD, argv[5], AT_FDCWD, argv[6], 1U);
+  result = (int)syscall(SYS_renameat2, source_parent, source_name, target_parent, target_name, 1U);
 #else
-  close(fd); return fail("rename", "unsupported", 4);
+  close(source_parent); close(target_parent); close(fd); return fail("rename", "unsupported", 4);
 #endif
   if (result != 0) {
-    int error = errno; close(fd);
+    int error = errno; close(source_parent); close(target_parent); close(fd);
     return error == EEXIST || error == ENOTEMPTY ? fail("rename", "EEXIST", 9) : fail_errno("rename", error, 8);
   }
-  if (sync_directory(argv[5]) || sync_directory(argv[6])) { close(fd); return 8; }
-  if (lstat(argv[6], &source) || !S_ISDIR(source.st_mode) ||
-      (unsigned long long)source.st_dev != device || (unsigned long long)source.st_ino != inode) {
-    close(fd); return fail("identity", "changed", 4);
+  if (sync_guarded_parent(source_parent) || sync_guarded_parent(target_parent)) {
+    close(source_parent); close(target_parent); close(fd); return fail("sync", "other", 8);
   }
+  if (fstatat(target_parent, target_name, &source, AT_SYMLINK_NOFOLLOW) || !S_ISDIR(source.st_mode) ||
+      (unsigned long long)source.st_dev != device || (unsigned long long)source.st_ino != inode) {
+    close(source_parent); close(target_parent); close(fd); return fail("identity", "changed", 4);
+  }
+#ifdef ORCA_JOURNAL_TEST_FAULTS
+  if (pause_guarded("after")) {
+    close(source_parent); close(target_parent); close(fd); return fail("pause", "other", 8);
+  }
+#endif
+  close(source_parent); close(target_parent);
   if (puts("moved") == EOF || fflush(stdout) == EOF) { close(fd); return 8; }
   return close(fd) == 0 ? 0 : 5;
 }
