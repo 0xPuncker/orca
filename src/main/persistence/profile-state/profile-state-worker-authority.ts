@@ -32,6 +32,11 @@ export type ProfileStateWorkerAuthorityOptions = {
 
 /** Main owns backup scheduling; the worker owns every live SQL command while it runs. */
 export class ProfileStateWorkerAuthority implements AsyncProfileStateAuthority {
+  recoverBotHomes(
+    ...args: Parameters<ProfileStateWriteWorkerClient['recoverBotHomes']>
+  ): Promise<void> {
+    return this.run((writer) => writer.recoverBotHomes(...args)).then(() => {})
+  }
   readonly asynchronous = true
   private writer: ProfileStateWriteWorkerClient | null
   private stoppedRevision: number | undefined
