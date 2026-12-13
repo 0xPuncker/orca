@@ -80,7 +80,9 @@ export function usePluginFrameEntry(
       pending
         .then((result) => {
           if (cancelled || readId !== latestRead) {
-            closeStatusSession(result?.sessionToken ?? null)
+            if (result?.sessionToken !== statusSession) {
+              closeStatusSession(result?.sessionToken ?? null)
+            }
             return
           }
           if (!result) {
@@ -92,7 +94,9 @@ export function usePluginFrameEntry(
             contributionId === '0xrouter-status' &&
             ['0xpuncker.0xrouter', 'local.0xrouter'].includes(pluginKey) &&
             statusSession !== result.sessionToken
-          closeStatusSession(statusSession)
+          if (statusSession !== result.sessionToken) {
+            closeStatusSession(statusSession)
+          }
           statusSession = result.sessionToken
           notePluginFrameIsolation(result.guest !== undefined)
           // Why the guest URL too: it is the document a guest loads, so a new one must remount.

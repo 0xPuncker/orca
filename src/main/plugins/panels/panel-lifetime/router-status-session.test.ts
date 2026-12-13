@@ -1,20 +1,55 @@
 import { expect, it } from 'vitest'
 import { PluginPanelBridge, type PluginPanelBridgeDependencies } from '../plugin-panel-bridge'
 import { PluginPanelSessions } from './plugin-panel-sessions'
+import { pluginManifestSchema } from '../../../../shared/plugins/manifest/plugin-manifest'
+import type { PluginWorkerHandle } from '../../workers/parent-process/plugin-host-process-types'
 
 it('closes only the dismissed compact session and aborts its in-flight request', async () => {
-  const deps = {
-    findApprovedPlugin: () => ({ manifest: { main: 'worker' } }),
-    ensureWorker: async () => ({
-      requestFromPanel: ({ signal }: { signal: AbortSignal }) =>
-        new Promise((_resolve, reject) => {
-          signal.addEventListener('abort', () => reject(new Error('aborted')), { once: true })
-        })
+  const manifest = pluginManifestSchema.parse({
+    manifestVersion: 1,
+    id: '0xrouter',
+    publisher: 'local',
+    name: 'Router',
+    version: '1.0.0',
+    engines: { orca: '>=1.0.0' },
+    pluginApi: 1,
+    execution: 'trusted-worker',
+    main: 'worker.js',
+    capabilities: []
+  })
+  const worker: PluginWorkerHandle = {
+    commands: [],
+    invokeCommand: async () => null,
+    deliverEvent: () => {},
+    requestFromPanel: ({ signal }) =>
+      new Promise((_resolve, reject) => {
+        if (!signal) {
+          throw new Error('missing signal')
+        }
+        signal.addEventListener('abort', () => reject(new Error('aborted')), { once: true })
+      }),
+    runHook: async () => null,
+    notifyDataChanged: () => {},
+    lastActivityAt: () => 0,
+    inFlightCount: () => 0,
+    dispose: async () => {},
+    kill: () => {},
+    onExit: () => {}
+  }
+  const deps: PluginPanelBridgeDependencies = {
+    findApprovedPlugin: () => ({
+      pluginKey: 'local.0xrouter',
+      rootDir: '/plugin',
+      manifest,
+      consentFingerprint: 'fixture',
+      contentHash: null,
+      isDev: false
     }),
+    ensureWorker: async () => worker,
     grantedCapabilities: () => ['workspace:read'],
     runningWorker: () => null,
     log: () => () => {}
-  } as unknown as PluginPanelBridgeDependencies
+  }
   const bridge = new PluginPanelBridge(deps)
   const sessions = new PluginPanelSessions((id) => bridge.close(id))
   const binding = {
