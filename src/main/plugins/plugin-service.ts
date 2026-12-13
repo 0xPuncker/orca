@@ -120,7 +120,10 @@ export class PluginService {
         this.executeHostCall(pluginKey, method, params, 'worker', signal ? { signal } : undefined),
       onPanelPost: (pluginKey, post) => this.panelBridge.onWorkerPost(pluginKey, post),
       log: (pluginKey) => this.installed.logs.capture(pluginKey),
-      onStateChanged: () => this.notifyChanged(false)
+      onStateChanged: (key) => {
+        this.options.composerSelection?.clearIfStopped(key, this.workerState(key).state)
+        this.notifyChanged(false)
+      }
     })
   }
 

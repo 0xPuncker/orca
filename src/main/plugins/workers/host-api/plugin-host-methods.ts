@@ -206,6 +206,10 @@ function summarizeParams(method: string, params: unknown): string {
     case 'secrets.delete':
     case 'settings.set':
       return `key=${String(record.key)}`
+    case 'composer.setSelection':
+      return `workspace=${String(record.workspaceId ?? '*')} agent=${String(record.agent ?? 'unset')} mode=${String(record.mode ?? 'observe')}`
+    case 'composer.clearSelection':
+      return `workspace=${record.workspaceId === undefined ? 'all' : String(record.workspaceId ?? '*')}`
     default:
       return ''
   }

@@ -89,6 +89,7 @@ const NOT_SENT = agentSessionWriteNotDoneParts('composer-send')
 
 /** The code a remote call gets when its environment's pairing or identity changed under it. */
 const RUNTIME_ENVIRONMENT_CHANGED = 'runtime_environment_changed'
+class ComposerPolicyChanged extends Error {}
 
 /** Explain pre-request compatibility blocks, host refusals or lost contact as not sent. */
 function notSentParts(error: unknown): AgentSessionWriteNoticePart[] {
@@ -124,6 +125,7 @@ function sharedBotHostAnswer(error: unknown): StructuredAgentSessionSendAttempt 
 export async function attemptStructuredAgentSessionSend(args: {
   entry: StructuredAgentSessionPendingSend
   target: RuntimeClientTarget
+  canIssue?: () => Promise<() => boolean>
   beforeIssue: () => void
   abandoned: () => boolean
   reconcile: (uncertain: boolean) => void
@@ -164,7 +166,15 @@ export async function attemptStructuredAgentSessionSend(args: {
   if (fence === null && !shared) {
     return { kind: 'not-sent', parts: NOT_SENT }
   }
-  args.beforeIssue()
+  let permitted: () => boolean
+  try {
+    permitted = args.canIssue ? await args.canIssue() : () => true
+  } catch {
+    permitted = () => false
+  }
+  if (args.abandoned()) {
+    return null
+  }
   const params = structuredAgentSessionMessageSendMutation({
     sessionId: entry.sessionId,
     clientOperationId: entry.clientMessageId,
@@ -181,15 +191,29 @@ export async function attemptStructuredAgentSessionSend(args: {
   })
   type SendAnswer = AgentSessionMutationResult<AgentSessionSendResult>
   let answer: StructuredAgentSessionSendAnswer
+  const beforeSend = () => {
+    if (args.abandoned() || !permitted()) {
+      throw new ComposerPolicyChanged()
+    }
+    args.beforeIssue()
+  }
   try {
     const result =
       target.kind === 'environment'
         ? await callStructuredAgentSession<SendAnswer>(target, 'agentSession.send', params, {
-            skipCompatibilityCheck: true
+            skipCompatibilityCheck: true,
+            beforeSend
           })
-        : await callStructuredAgentSession<SendAnswer>(target, 'agentSession.send', params)
+        : await callStructuredAgentSession<SendAnswer>(target, 'agentSession.send', params, {
+            beforeSend
+          })
     answer = { kind: 'result', result }
   } catch (error) {
+    if (error instanceof ComposerPolicyChanged) {
+      return args.abandoned()
+        ? null
+        : { kind: 'not-sent', parts: [{ text: 'Not allowed by workspace policy' }, 'notDoneSend'] }
+    }
     // Re-pairing errors are raised before forwarding, proving the request never went out.
     if (error instanceof RuntimeRpcCallError && error.code === RUNTIME_ENVIRONMENT_CHANGED) {
       args.reconcile(false)

@@ -2,6 +2,14 @@ import { z } from 'zod'
 import { lazyZodSchema } from '../../schema/lazy-zod-schema'
 import { TERMINAL_INPUT_MAX_BYTES } from '../../terminal/input/terminal-input'
 import type { PluginHookName } from '../contributions/plugin-hook-contribution'
+import {
+  PLUGIN_COMPOSER_AGENT_MAX_LENGTH,
+  PLUGIN_COMPOSER_ALLOW_LIMIT,
+  PLUGIN_COMPOSER_EFFORT_MAX_LENGTH,
+  PLUGIN_COMPOSER_MODEL_MAX_LENGTH,
+  PLUGIN_COMPOSER_REASON_MAX_LENGTH,
+  pluginComposerSelectionModeSchema
+} from '../contributions/plugin-composer-selection'
 import { PLUGIN_TERMINAL_ID_MAX_LENGTH } from '../workers/plugin-host-api'
 
 /** How long Orca waits on one plugin's hook before it carries on as if the plugin passed. */
@@ -144,6 +152,39 @@ export const editorSaveBeforeHookPayloadSchema = lazyZodSchema(() =>
   })
 )
 
+export const composerSelectionResolveHookPayloadSchema = lazyZodSchema(() =>
+  z.object({
+    /** Raw workspace id (or null when creating a workspace or outside one). */
+    workspaceId: z.string().min(1).max(2048).nullable(),
+    /** Host-qualified identity key (as `workspace.list` reports it), when known. */
+    workspaceIdentityKey: z.string().min(1).max(2048).nullable().optional(),
+    /** Execution host id (`local`, `ssh:...`, `runtime:...`), when known. */
+    hostId: z.string().min(1).max(1024).nullable().optional(),
+    /** Workspace or project root path on its host, when known. */
+    path: z
+      .string()
+      .min(1)
+      .max(32 * 1024)
+      .nullable()
+      .optional(),
+    /** Allowed agent ids for this workspace; in `enforce` mode, unlisted agents are locked out. */
+    allow: z
+      .array(z.string().min(1).max(PLUGIN_COMPOSER_AGENT_MAX_LENGTH))
+      .max(PLUGIN_COMPOSER_ALLOW_LIMIT)
+      .optional(),
+    /** Effective agent id to select in the composer dropdown. */
+    agent: z.string().min(1).max(PLUGIN_COMPOSER_AGENT_MAX_LENGTH).nullable().optional(),
+    /** Effective model id to select for `agent`. */
+    model: z.string().min(1).max(PLUGIN_COMPOSER_MODEL_MAX_LENGTH).nullable().optional(),
+    /** Effective effort level to select for `agent`. */
+    effort: z.string().min(1).max(PLUGIN_COMPOSER_EFFORT_MAX_LENGTH).nullable().optional(),
+    /** `observe` (default) suggests the selection; `enforce` also locks out agents outside `allow`. */
+    mode: pluginComposerSelectionModeSchema.optional(),
+    /** Short human-readable reason for the selection or restriction. */
+    reason: z.string().min(1).max(PLUGIN_COMPOSER_REASON_MAX_LENGTH).optional()
+  })
+)
+
 export const PLUGIN_HOOK_SPECS = {
   'terminal.send': {
     payload: terminalSendHookPayloadSchema,
@@ -208,6 +249,14 @@ export const PLUGIN_HOOK_SPECS = {
     deadlineMs: PLUGIN_HOOK_DEFAULT_DEADLINE_MS,
     summary:
       'The person is about to save a text file from an Orca editor tab (an explicit save, not autosave). Change `text` with `next` (format on save) or return `{ deny }` to refuse the save, which shows your reason. Edits made while the hook ran stay unsaved.'
+  },
+  'composer.selection.resolve': {
+    payload: composerSelectionResolveHookPayloadSchema,
+    result: null,
+    mutable: ['allow', 'agent', 'model', 'effort', 'mode', 'reason'],
+    deadlineMs: PLUGIN_HOOK_DEFAULT_DEADLINE_MS,
+    summary:
+      'Requires `composer:write`. A chat composer is resolving its active agent, model, effort and allowed-agent list for a workspace (on open or after `composer.refresh`). Update `agent`, `model`, `effort`, `allow`, `mode` or `reason` with `next`; never denies and always fails open on error or timeout.'
   }
 } satisfies Record<PluginHookName, PluginHookSpec>
 
