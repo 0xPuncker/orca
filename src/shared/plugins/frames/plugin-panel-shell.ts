@@ -223,7 +223,13 @@ ${PLUGIN_FRAME_FACADES_SCRIPT}  if (C.user) {
   Object.defineProperty(orca, 'locale', {
     get: function () { return locale || navigator.language }, enumerable: true
   })
-${PLUGIN_FRAME_DOCUMENT_SCRIPT}  if (C.surface === 'editor') {
+${PLUGIN_FRAME_DOCUMENT_SCRIPT}  if (C.surface === 'panel') {
+    window.addEventListener('keydown', function (event) {
+      if (!event.isTrusted || event.repeat || event.isComposing || event.key !== 'Escape' || event.metaKey || event.ctrlKey || event.altKey || event.shiftKey) return
+      post({ kind: 'evt', event: E.statusEscape, payload: null })
+    }, true)
+  }
+  if (C.surface === 'editor') {
     window.addEventListener('keydown', function (event) {
       if (event.repeat || !(event.metaKey || event.ctrlKey)) return
       post({ kind: 'evt', event: E.editorKeydown, payload: {
