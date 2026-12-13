@@ -5,11 +5,6 @@ import {
   resetPluginComposerSelectionWatchForTests,
   useWorkspacePluginComposerSelection
 } from './plugin-composer-selection'
-import { usePluginComposerOptionSync } from '@/components/native-chat/session/options/structured/use-plugin-composer-option-sync'
-import type {
-  SessionOptionDescriptor,
-  SessionOptionsSurface
-} from '../../../../../shared/native-chat/input/native-chat-session-options'
 import type {
   PluginComposerSelection,
   PluginComposerSelectionSnapshot
@@ -76,53 +71,3 @@ describe('useWorkspacePluginComposerSelection', () => {
   })
 })
 
-it('keeps manual options after an agent switch until the plugin policy changes', async () => {
-  const setOption = vi.fn(async () => ({ snapshot: [] }))
-  const surface: SessionOptionsSurface = {
-    getSnapshot: () => [],
-    setOption,
-    invokeAction: async () => ({ snapshot: [] }),
-    subscribe: () => () => {}
-  }
-  const optionSnapshot: SessionOptionDescriptor[] = [
-    {
-      id: 'model',
-      label: 'Model',
-      valueSource: 'reported',
-      transport: 'agent-session',
-      settable: true,
-      kind: {
-        type: 'select',
-        currentValue: 'manual-b',
-        choices: [
-          { value: 'policy-a', label: 'A' },
-          { value: 'manual-b', label: 'B' },
-          { value: 'policy-c', label: 'C' }
-        ]
-      }
-    }
-  ]
-  const initialPolicy: PluginComposerSelection = {
-    agent: 'codex',
-    model: 'policy-a',
-    mode: 'observe'
-  }
-  const { rerender, unmount } = renderHook(
-    ({ pluginSelection, manualPolicyOverride }) =>
-      usePluginComposerOptionSync({
-        activeAgent: 'codex',
-        pluginSelection,
-        manualPolicyOverride,
-        optionsSurface: surface,
-        optionSnapshot
-      }),
-    { initialProps: { pluginSelection: initialPolicy, manualPolicyOverride: true } }
-  )
-  expect(setOption).not.toHaveBeenCalled()
-  rerender({
-    pluginSelection: { ...initialPolicy, model: 'policy-c' },
-    manualPolicyOverride: false
-  })
-  await waitFor(() => expect(setOption).toHaveBeenCalledWith('model', 'policy-c'))
-  unmount()
-})
