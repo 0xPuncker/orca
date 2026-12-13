@@ -1,5 +1,4 @@
 import { useEffect, useMemo } from 'react'
-import { create } from 'zustand'
 import type {
   PluginHostListEntry,
   PluginHostPanel
@@ -15,6 +14,8 @@ import {
   ensurePluginPanelsLoaded,
   type ActivePluginCommand
 } from '../catalog/plugin-contribution-catalog'
+import { usePluginStatusBarStore } from './plugin-status-bar-overrides'
+export { usePluginStatusBarStore } from './plugin-status-bar-overrides'
 import { compactRouterStatus, selectStatusRouter } from './router-status-selection'
 import type { Translate } from '../../../i18n/use-translate'
 
@@ -30,11 +31,6 @@ export type ActivePluginStatusBarItem = {
   command: ActivePluginCommand | null
   panelTabKey?: PluginHostPanel['tabKey']
 }
-
-/** Mirrors main's snapshot of `statusBar.update` changes. */
-export const usePluginStatusBarStore = create<{ overrides: PluginStatusBarOverrides }>(() => ({
-  overrides: {}
-}))
 
 let watching = false
 

@@ -8,7 +8,7 @@ import type {
 } from '../../../../../shared/plugins/plugin-list-entry'
 import { disambiguatedPluginNames } from '../../../components/plugins/presentation/plugin-name-disambiguation'
 import { selectStatusRouter, ROUTER_KEYS } from '../status-bar/router-status-selection'
-import { usePluginStatusBarStore } from '../status-bar/plugin-status-bar-items'
+import { usePluginStatusBarStore } from '../status-bar/plugin-status-bar-overrides'
 import type { PluginStatusBarOverrides } from '../../../../../shared/plugins/contributions/plugin-status-bar-state'
 import type { Translate } from '../../../i18n/use-translate'
 
