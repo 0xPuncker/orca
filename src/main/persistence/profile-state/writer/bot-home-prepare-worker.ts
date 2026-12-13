@@ -3,6 +3,7 @@ import {
   closeSync,
   constants,
   fsyncSync,
+  fstatSync,
   linkSync,
   lstatSync,
   mkdirSync,
@@ -13,6 +14,7 @@ import {
   writeFileSync
 } from 'node:fs'
 import { join } from 'node:path'
+import type { BigIntStats } from 'node:fs'
 import type { ProfileStateSqliteAuthority } from '../profile-state-sqlite-authority'
 import { readProfileStateParsedSnapshot } from '../documents/profile-state-documents'
 import { isRecord } from '../documents/profile-state-document-validation'
@@ -34,6 +36,63 @@ import {
   openCoordinationDatabase
 } from './bot-home-recovery-files'
 import type { RunNative } from './bot-home-recovery-files'
+
+export function pinRecoveryNodes(entries: readonly (readonly [string, BigIntStats])[]): {
+  verify(): void
+  close(): void
+} {
+  const pinned: { path: string; before: BigIntStats; fd: number }[] = []
+  const close = () => {
+    let failed = false
+    for (const entry of pinned.splice(0)) {
+      try {
+        closeSync(entry.fd)
+      } catch {
+        failed = true
+      }
+    }
+    if (failed) {
+      refused()
+    }
+  }
+  const verify = () => {
+    for (const { path, before, fd } of pinned) {
+      const opened = fstatSync(fd, { bigint: true })
+      const named = lstatSync(path, { bigint: true })
+      for (const current of [opened, named]) {
+        if (
+          current.dev !== before.dev ||
+          current.ino !== before.ino ||
+          current.uid !== before.uid ||
+          current.mode !== before.mode ||
+          current.nlink < 1n ||
+          (!before.isDirectory() && current.nlink !== before.nlink)
+        ) {
+          refused()
+        }
+      }
+      if (opened.nlink !== named.nlink) {
+        refused()
+      }
+    }
+  }
+  try {
+    for (const [path, before] of entries) {
+      const fd = openSync(
+        path,
+        constants.O_RDONLY |
+          constants.O_NOFOLLOW |
+          (before.isDirectory() ? constants.O_DIRECTORY : 0)
+      )
+      pinned.push({ path, before, fd })
+    }
+    verify()
+    return { verify, close }
+  } catch (error) {
+    close()
+    throw error
+  }
+}
 
 function publishExclusive(path: string, generation: string, body: string): void {
   const stage = `${path}.${generation}.stage`
@@ -109,6 +168,7 @@ export function prepareBotHomeRename(
     db.close()
     refused()
   }
+  let pinned: ReturnType<typeof pinRecoveryNodes> | undefined
   try {
     db.exec('BEGIN IMMEDIATE')
     profileDb.exec('BEGIN IMMEDIATE')
@@ -168,27 +228,13 @@ export function prepareBotHomeRename(
     if (pathExists(marker)) {
       refused()
     }
-    const verifyNodes = () => {
-      for (const [path, before] of [
-        [root, rootInfo],
-        [coordination, preparedState],
-        [admission, admissionInfo],
-        [intents, info],
-        [dbPath, dbInfo]
-      ] as const) {
-        const after = lstatSync(path, { bigint: true })
-        if (
-          after.dev !== before.dev ||
-          after.ino !== before.ino ||
-          after.uid !== before.uid ||
-          after.mode !== before.mode ||
-          after.nlink !== before.nlink
-        ) {
-          refused()
-        }
-      }
-    }
-    verifyNodes()
+    pinned = pinRecoveryNodes([
+      [root, rootInfo],
+      [coordination, preparedState],
+      [admission, admissionInfo],
+      [intents, info],
+      [dbPath, dbInfo]
+    ])
     const intentPath = botFolderRenameIntentPath(coordination, intent.botId)
     publishExclusive(intentPath, intent.generation, `${JSON.stringify(intent)}\n`)
     const token = botFolderRenameOperationToken(intent)
@@ -201,17 +247,21 @@ export function prepareBotHomeRename(
     if (identity(old) !== null || !same(identity(next), intent.identity)) {
       refused()
     }
-    verifyNodes()
+    pinned.verify()
     syncDir(root)
     profileDb.exec('COMMIT')
     db.exec('COMMIT')
   } finally {
-    if (profileDb.isTransaction) {
-      profileDb.exec('ROLLBACK')
+    try {
+      pinned?.close()
+    } finally {
+      if (profileDb.isTransaction) {
+        profileDb.exec('ROLLBACK')
+      }
+      if (db.isTransaction) {
+        db.exec('ROLLBACK')
+      }
+      db.close()
     }
-    if (db.isTransaction) {
-      db.exec('ROLLBACK')
-    }
-    db.close()
   }
 }

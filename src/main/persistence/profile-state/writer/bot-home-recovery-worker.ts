@@ -1,3 +1,4 @@
+import { pinRecoveryNodes } from './bot-home-prepare-worker'
 import {
   settleBotHomeIntentStages,
   stageRetiredIntent,
@@ -27,7 +28,6 @@ import {
   publishRollback,
   settlePublishedStage,
   openCoordinationDatabase,
-  verifyRecoveryNodes,
   type RunNative
 } from './bot-home-recovery-files'
 import type { BotHomeRecoveryRecord } from './profile-state-writer-protocol'
@@ -74,14 +74,10 @@ export function recoverBotHomes(
   if (!names.length) {
     return
   }
-  if (!program) {
+  if (!program || (process.platform !== 'linux' && process.platform !== 'darwin')) {
     refused()
   }
-  if (process.platform !== 'linux' && process.platform !== 'darwin') {
-    refused()
-  }
-  const physical = realpathSync(root)
-  if (physical !== root) {
+  if (realpathSync(root) !== root) {
     refused()
   }
   const rootInfo = lstatSync(root, { bigint: true })
@@ -130,6 +126,7 @@ export function recoverBotHomes(
     db.close()
     refused()
   }
+  let pinned: ReturnType<typeof pinRecoveryNodes> | undefined
   try {
     db.exec('BEGIN IMMEDIATE')
     profileDb.exec('BEGIN IMMEDIATE')
@@ -143,6 +140,13 @@ export function recoverBotHomes(
     if (currentDb.dev !== dbInfo.dev || currentDb.ino !== dbInfo.ino || currentDb.nlink !== 1n) {
       refused()
     }
+    pinned = pinRecoveryNodes([
+      [root, rootInfo],
+      [coordination, stateInfo],
+      [intents, intentDirInfo],
+      [join(coordination, 'bot-home-admission'), admissionInfo],
+      [dbPath, dbInfo]
+    ])
     settleBotHomeIntentStages(
       root,
       coordination,
@@ -273,13 +277,7 @@ export function recoverBotHomes(
       ) {
         refused()
       }
-      verifyRecoveryNodes([
-        [root, rootInfo],
-        [coordination, stateInfo],
-        [intents, intentDirInfo],
-        [parent, admissionInfo],
-        [dbPath, dbInfo]
-      ])
+      pinned.verify()
       syncDir(root)
       retired.push(
         stageRetiredIntent(intentPath, intent.generation, original, originalIdentity, intents)
@@ -289,12 +287,16 @@ export function recoverBotHomes(
     finishRetiredIntents(retired, intents)
     db.exec('COMMIT')
   } finally {
-    if (profileDb.isTransaction) {
-      profileDb.exec('ROLLBACK')
+    try {
+      pinned?.close()
+    } finally {
+      if (profileDb.isTransaction) {
+        profileDb.exec('ROLLBACK')
+      }
+      if (db.isTransaction) {
+        db.exec('ROLLBACK')
+      }
+      db.close()
     }
-    if (db.isTransaction) {
-      db.exec('ROLLBACK')
-    }
-    db.close()
   }
 }

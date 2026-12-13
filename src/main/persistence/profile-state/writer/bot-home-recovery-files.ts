@@ -10,7 +10,6 @@ import {
   unlinkSync,
   writeFileSync
 } from 'node:fs'
-import type { BigIntStats } from 'node:fs'
 import { createHash } from 'node:crypto'
 import { join } from 'node:path'
 import Database from '../../../sqlite/sync-database'
@@ -31,20 +30,6 @@ export type RunNative = (
 
 export function refused(): never {
   throw new Error('bot_home_recovery_ambiguous')
-}
-export function verifyRecoveryNodes(entries: readonly (readonly [string, BigIntStats])[]): void {
-  for (const [path, before] of entries) {
-    const after = lstatSync(path, { bigint: true })
-    if (
-      after.dev !== before.dev ||
-      after.ino !== before.ino ||
-      after.uid !== before.uid ||
-      after.mode !== before.mode ||
-      after.nlink !== before.nlink
-    ) {
-      refused()
-    }
-  }
 }
 export function syncDir(path: string): void {
   const fd = openSync(path, constants.O_RDONLY | constants.O_DIRECTORY | constants.O_NOFOLLOW)
