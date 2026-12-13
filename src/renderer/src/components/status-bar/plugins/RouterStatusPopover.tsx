@@ -47,7 +47,10 @@ function RouterStatusFrame({
     onGuestGone: remountGone,
     onEscape
   })
-  if (entry.status !== 'ready' || entry.ui === 'components') {
+  const guest = entry.status === 'ready' ? usablePluginFrameGuest(entry.guest) : null
+  const unsupportedEntry =
+    entry.status === 'ready' && !guest && /<script\b[^>]*\bsrc\s*=/i.test(entry.html)
+  if (entry.status !== 'ready' || entry.ui === 'components' || unsupportedEntry) {
     return (
       <p className="p-3 text-xs text-muted-foreground" role="status">
         {entry.status === 'loading'
@@ -61,7 +64,7 @@ function RouterStatusFrame({
       <PluginFrameView
         key={frameKey}
         frameRef={frameRef}
-        guest={usablePluginFrameGuest(entry.guest)}
+        guest={guest}
         name={`${PLUGIN_PANEL_FRAME_NAME_PREFIX}router-status:${pluginKey}`}
         srcDoc={document}
         onLoad={onFrameLoad}
