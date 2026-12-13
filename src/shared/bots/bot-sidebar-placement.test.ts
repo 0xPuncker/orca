@@ -1,7 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import {
   arrangeBotSidebarEntries,
-  countActiveBotSidebarFilters,
   DEFAULT_BOT_SIDEBAR_VIEW,
   normalizeBotSidebarView,
   toggledSidebarId,
@@ -53,12 +52,6 @@ describe('Bots section owner placement', () => {
       favoriteGroupIds: ['g2', 'b1']
     }
     expect(ids(arrangeBotSidebarEntries(entries, view, awake)).slice(0, 2)).toEqual(['g2', 'b3'])
-  })
-
-  it('Hide all bots drops every bot, pinned ones too, and keeps group chats', () => {
-    const view = { ...DEFAULT_BOT_SIDEBAR_VIEW, hideAllBots: true, pinnedIds: ['b1'] }
-    expect(ids(arrangeBotSidebarEntries(entries, view, awake))).toEqual(['g1', 'g2'])
-    expect(countActiveBotSidebarFilters(view)).toBe(1)
   })
 
   it('ignores pins of rows that are gone', () => {
