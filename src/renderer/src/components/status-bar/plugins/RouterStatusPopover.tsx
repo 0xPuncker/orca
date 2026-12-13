@@ -1,6 +1,7 @@
 import { useMemo, useRef, useState, type ReactElement } from 'react'
 import { PLUGIN_PANEL_FRAME_NAME_PREFIX } from '../../../../../shared/plugins/frames/plugin-frame-bridge'
 import { Button } from '@/components/ui/button'
+import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover'
 import { STATUS_BAR_CONTEXT_MENU_EXEMPT_PROPS } from '../composition/status-bar-context-menu-policy'
 import { usePluginFrameEntry } from '@/components/plugins/frames/use-plugin-frame-entry'
@@ -73,10 +74,12 @@ function RouterStatusFrame({
 export function RouterStatusPopover({
   pluginKey,
   trigger,
+  tooltip,
   onOpenPanel
 }: {
   pluginKey: string
   trigger: ReactElement
+  tooltip: string
   onOpenPanel: () => void
 }): React.JSX.Element {
   const t = useTranslate()
@@ -95,7 +98,14 @@ export function RouterStatusPopover({
   }
   return (
     <Popover open={open} onOpenChange={setOpen}>
-      <PopoverTrigger asChild>{trigger}</PopoverTrigger>
+      <Tooltip>
+        <TooltipTrigger asChild>
+          <PopoverTrigger asChild>{trigger}</PopoverTrigger>
+        </TooltipTrigger>
+        <TooltipContent side="top" sideOffset={4}>
+          {tooltip}
+        </TooltipContent>
+      </Tooltip>
       <PopoverContent
         side="top"
         align="end"

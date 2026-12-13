@@ -99,6 +99,7 @@ function PluginStatusBarItem({
       <RouterStatusPopover
         pluginKey={item.key.slice(0, item.key.lastIndexOf('/'))}
         trigger={trigger}
+        tooltip={tooltip}
         onOpenPanel={() => runItemCommand(item)}
       />
     )

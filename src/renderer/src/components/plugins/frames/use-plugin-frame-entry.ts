@@ -87,12 +87,17 @@ export function usePluginFrameEntry(
             fail()
             return
           }
+          const statusRotated =
+            surface === 'panel' &&
+            contributionId === '0xrouter-status' &&
+            ['0xpuncker.0xrouter', 'local.0xrouter'].includes(pluginKey) &&
+            statusSession !== result.sessionToken
           closeStatusSession(statusSession)
           statusSession = result.sessionToken
           notePluginFrameIsolation(result.guest !== undefined)
           // Why the guest URL too: it is the document a guest loads, so a new one must remount.
           const identity = `${result.guest?.url ?? ''}\0${result.html}`
-          const changed = identity !== currentHtml
+          const changed = identity !== currentHtml || statusRotated
           if (changed) {
             currentHtml = identity
             revision += 1

@@ -9,6 +9,9 @@ it('recovers only compact router routes to the visible or installed dashboard', 
     preferred
   )
   expect(recoverRouterStatusRoute(compact, [], new Set([full]))).toBe(full)
+  expect(recoverRouterStatusRoute(full, [{ id: preferred }], new Set([full, preferred]))).toBe(
+    preferred
+  )
   expect(recoverRouterStatusRoute('explorer', [{ id: preferred }], new Set([full]))).toBe(
     'explorer'
   )
