@@ -64,6 +64,8 @@ export type PluginComposerSelectionSnapshot = {
   selections: PluginComposerSelectionMap
   /** True when at least one approved plugin registers the `composer.selection.resolve` hook. */
   hasResolverHook: boolean
+  /** Changes only when the approved resolver participants change. */
+  resolverGeneration?: number
 }
 
 export const EMPTY_PLUGIN_COMPOSER_SELECTION_SNAPSHOT: PluginComposerSelectionSnapshot = {
@@ -211,3 +213,5 @@ export function pluginComposerSelectionSignature(
     reason: selection.reason ?? null
   })
 }
+
+export const PLUGIN_COMPOSER_SELECTION_UNSTABLE = 'COMPOSER_SELECTION_UNSTABLE'

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useSyncExternalStore } from 'react'
+import { useCallback, useEffect, useMemo, useState, useSyncExternalStore } from 'react'
 import { useStructuredAgentSessionHostCapabilityState } from '@/runtime/native-chat/host-capabilities/structured-agent-session-host-capability'
 import { isAgentSessionProviderSwitchReleased } from '../../../../../../../shared/agent-session/lifecycle/provider-switch/agent-session-provider-switch-release'
 import { AGENT_SESSION_SWITCH_PROVIDER_CAPABILITY } from '../../../../../../../shared/agent-session/capabilities/agent-session-runtime-capabilities'
@@ -17,6 +17,15 @@ import {
   queuedAgentSwitch,
   type QueuedMessageCard
 } from '../../../../../../../shared/agent-session/view/structured-agent-session-queued-cards'
+import {
+  pluginComposerSelectionSignature,
+  type PluginComposerSelection,
+  type PluginComposerSelectionMode
+} from '../../../../../../../shared/plugins/contributions/plugin-composer-selection'
+import {
+  isAgentAllowedByPluginSelection,
+  resolvePluginComposerHarnessTarget
+} from './plugin-composer-selection-precedence'
 
 export type NativeChatHarnessSwitchUnavailableReason = 'host-unsupported' | 'host-unreachable'
 
@@ -55,6 +64,16 @@ export type NativeChatHarnessSwitchControl = {
   targetModelLabel?: string
   /** Why another agent can't be picked here; absent when it can. */
   unavailable?: NativeChatHarnessSwitchUnavailable
+  /** Allowed agents declared by an active plugin policy when enforcing. */
+  policyAllow?: readonly string[]
+  /** Enforcement mode of the active plugin policy. */
+  policyMode?: PluginComposerSelectionMode
+  /** Short reason supplied by the plugin for its policy selection/restriction. */
+  policyReason?: string
+  /** True while an explicit pick wins under the current plugin policy. */
+  manualPolicyOverride?: boolean
+  /** True when the current pending switch was supplied by an active plugin rather than a manual pick. */
+  policyDriven?: boolean
 }
 
 export function useNativeChatHarnessSwitch(args: {
@@ -64,9 +83,18 @@ export function useNativeChatHarnessSwitch(args: {
   worktreeId?: string
   transportEnabled: boolean
   queuedCards?: readonly QueuedMessageCard[]
+  pluginSelection?: PluginComposerSelection | null
   onSwitched?: () => void
 }): NativeChatHarnessSwitchControl | null {
-  const { sessionId, target, activeAgent, worktreeId, transportEnabled, queuedCards } = args
+  const {
+    sessionId,
+    target,
+    activeAgent,
+    worktreeId,
+    transportEnabled,
+    queuedCards,
+    pluginSelection
+  } = args
   // Pass requireCurrentContact=true so closed remote chats read existing host status with 0 probes.
   const remoteCapability = useStructuredAgentSessionHostCapabilityState(
     target.kind === 'local' ? null : target,
@@ -97,6 +125,26 @@ export function useNativeChatHarnessSwitch(args: {
   const picked = useSyncExternalStore(subscribe, () =>
     watchesPick ? readNativeChatComposerDraft(scopeKey).targetSelection : undefined
   )
+  const pluginSignature = pluginComposerSelectionSignature(pluginSelection)
+  const [manualOverride, setManualOverride] = useState<{
+    scopeKey: string
+    activeAgent: string
+    selectedAgent: string
+    signature: string
+  } | null>(null)
+  const manualOverrideSignature =
+    manualOverride &&
+    manualOverride.scopeKey === scopeKey &&
+    (manualOverride.activeAgent === activeAgent || manualOverride.selectedAgent === activeAgent)
+      ? manualOverride.signature
+      : null
+
+  if (
+    manualOverride &&
+    (manualOverride.scopeKey !== scopeKey || manualOverride.signature !== pluginSignature)
+  ) {
+    setManualOverride(null)
+  }
 
   // Discard a stored pick once the chat moves away from the agent it was stamped against, without clobbering a newer pick.
   useEffect(() => {
@@ -122,6 +170,17 @@ export function useNativeChatHarnessSwitch(args: {
       if (!transportEnabled || !isAgentSessionProviderSwitchReleased()) {
         return false
       }
+      if (!isAgentAllowedByPluginSelection(agent, pluginSelection)) {
+        return false
+      }
+      if (pluginSignature) {
+        setManualOverride({
+          scopeKey,
+          activeAgent,
+          selectedAgent: agent,
+          signature: pluginSignature
+        })
+      }
       // A pick of the running agent clears the stored pick; every send carries { agent: activeAgent } by default.
       return setNativeChatComposerTargetSelection(
         scopeKey,
@@ -135,7 +194,7 @@ export function useNativeChatHarnessSwitch(args: {
             }
       )
     },
-    [activeAgent, scopeKey, unavailable, transportEnabled]
+    [activeAgent, pluginSelection, pluginSignature, scopeKey, unavailable, transportEnabled]
   )
 
   const queuedSwitchAgent = queuedCards ? (queuedAgentSwitch(queuedCards)?.agent ?? null) : null
@@ -157,11 +216,20 @@ export function useNativeChatHarnessSwitch(args: {
       return null
     }
     // Only picks stamped against the current agent apply; once the chat moves, stale picks stop applying.
-    const current =
-      picked && picked.agent !== activeAgent && picked.pickedFromAgent === activeAgent
-        ? picked
-        : undefined
+    const resolved = resolvePluginComposerHarnessTarget({
+      activeAgent,
+      userPicked: picked,
+      manualOverrideSignature,
+      pluginSelection
+    })
+    const current = resolved.selection
     const sendReleased = transportEnabled && released
+    const enforcingAllow =
+      pluginSelection?.mode === 'enforce' &&
+      pluginSelection.allow &&
+      pluginSelection.allow.length > 0
+        ? pluginSelection.allow
+        : undefined
     return {
       activeAgent,
       pendingSwitch: current ? pickedSwitchSummary(current) : null,
@@ -171,6 +239,22 @@ export function useNativeChatHarnessSwitch(args: {
       target,
       ...(worktreeId ? { worktreeId } : {}),
       switchTo,
+      ...(enforcingAllow
+        ? {
+            policyAllow: enforcingAllow,
+            policyMode: 'enforce' as const,
+            ...(pluginSelection?.reason ? { policyReason: pluginSelection.reason } : {})
+          }
+        : pluginSelection?.mode
+          ? {
+              policyMode: pluginSelection.mode,
+              ...(pluginSelection.reason ? { policyReason: pluginSelection.reason } : {})
+            }
+          : {}),
+      ...(manualOverrideSignature && manualOverrideSignature === pluginSignature
+        ? { manualPolicyOverride: true }
+        : {}),
+      ...(resolved.source === 'plugin' && current ? { policyDriven: true } : {}),
       ...(sendReleased
         ? {
             targetSelection: current ? sendableTargetSelection(current) : { agent: activeAgent }
@@ -189,6 +273,9 @@ export function useNativeChatHarnessSwitch(args: {
     released,
     activeAgent,
     picked,
+    manualOverrideSignature,
+    pluginSelection,
+    pluginSignature,
     queuedSwitchAgent,
     target,
     worktreeId,

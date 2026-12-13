@@ -6,6 +6,7 @@ import type {
 } from '../../shared/plugins/catalog/plugin-kill-list'
 import type { PluginDesktopFrameServices } from './workers/host-api/plugin-host-method-bindings'
 import type { PluginStatusBarState } from './status-bar/plugin-status-bar-state'
+import type { PluginComposerSelectionState } from './composer/plugin-composer-selection-state'
 import type { PluginAppearanceService } from './appearance/plugin-appearance-service'
 import type { PluginEditorTypographySource } from './appearance/plugin-editor-typography'
 
@@ -33,6 +34,8 @@ export type PluginServiceOptions = {
   getDesktopFrameServices?: () => PluginDesktopFrameServices | null
   /** Desktop main only: what `statusBar.update` writes for the windows' status bars. */
   statusBar?: PluginStatusBarState
+  /** Desktop main only: pushed composer selections and refresh revisions. */
+  composerSelection?: PluginComposerSelectionState
   appearance?: PluginAppearanceService
   /** What `editor.readTypography` answers; absent where no profile settings are loaded. */
   editorTypography?: PluginEditorTypographySource

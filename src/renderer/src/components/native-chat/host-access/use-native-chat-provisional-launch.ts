@@ -124,21 +124,27 @@ export function useNativeChatProvisionalLaunch(
     (
       text: string,
       requiresSession: boolean,
-      send: () => boolean | 'queued'
+      send: () => boolean | 'queued',
+      canIssue: () => Promise<() => boolean>
     ): boolean | 'queued' => {
       if (starting) {
         // Attachments and skills are prepared against the live chat, so only plain text waits for it.
         return (
           !requiresSession &&
           !!worktreeId &&
-          sendMessageToStartingStructuredAgentSession(worktreeId, sessionId, text) !== null
+          sendMessageToStartingStructuredAgentSession(worktreeId, sessionId, text, canIssue) !==
+            null
         )
       }
       if (lifecycle !== 'failed' || !worktreeId) {
         return send()
       }
       if (!requiresSession && text.trim()) {
-        return relaunchFailedStructuredAgentSessionWithMessage(worktreeId, sessionId, text) !== null
+        return (
+          relaunchFailedStructuredAgentSessionWithMessage(worktreeId, sessionId, text, {
+            canIssue
+          }) !== null
+        )
       }
       relaunchFailedStructuredAgentSessionForMessage(worktreeId, sessionId)
       return false

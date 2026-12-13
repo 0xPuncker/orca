@@ -105,7 +105,15 @@ function HarnessSwitcherBody({
 }): React.JSX.Element {
   const t = useTranslate()
   const draftScope = useAgentPickerDraftScope()
-  const { activeAgent, selectedAgent, pickedTargetSelection, unavailable } = harnessSwitch
+  const {
+    activeAgent,
+    selectedAgent,
+    pickedTargetSelection,
+    unavailable,
+    policyAllow,
+    policyMode,
+    policyReason
+  } = harnessSwitch
   const hostName = useAppStateValue((state) =>
     unavailable
       ? runtimeEnvironmentById(state.runtimeEnvironments, unavailable.environmentId)?.name.trim() ||
@@ -145,13 +153,25 @@ function HarnessSwitcherBody({
         })
       : t('components.native-chat.harnessSwitch.serverOff', "This server can't switch agents yet")
   }, [hostName, hostOutdated, unavailable, t])
-  const agentDisabledReason = useMemo(
-    () =>
-      lockReason
-        ? (entry: AgentPickerEntry) => (entry.agent === activeAgent ? null : lockReason)
-        : undefined,
-    [activeAgent, lockReason]
-  )
+  const agentDisabledReason = useMemo(() => {
+    const enforcingAllow =
+      policyMode === 'enforce' && policyAllow && policyAllow.length > 0 ? policyAllow : null
+    if (!lockReason && !enforcingAllow) {
+      return undefined
+    }
+    const disallowedMessage =
+      policyReason ||
+      t('components.native-chat.harnessSwitch.policyDisallowed', 'Not allowed by workspace policy')
+    return (entry: AgentPickerEntry) => {
+      if (lockReason && entry.agent !== activeAgent) {
+        return lockReason
+      }
+      if (enforcingAllow && !enforcingAllow.includes(entry.agent)) {
+        return disallowedMessage
+      }
+      return null
+    }
+  }, [activeAgent, lockReason, policyAllow, policyMode, policyReason, t])
   const live = useMemo(() => [model, ...options], [model, options])
   const effort = options.find((row) => row.id === 'effort')
   const effortLevel =

@@ -9,6 +9,7 @@ import type { PluginService } from '../../plugins/plugin-service'
 import { rendererPanelOwner } from './plugin-panel-owner-key'
 import { registerPluginPanelPushHandlers } from './plugin-panel-push-ipc'
 import { registerPluginStatusBarHandlers } from './plugin-status-bar-ipc'
+import { registerPluginComposerSelectionHandlers } from './plugin-composer-selection-ipc'
 import { isQualifiedPluginKey } from '../../../shared/plugins/frames/plugin-tab-key'
 import { pluginConsentRequestSchema } from '../../../shared/plugins/approval/plugin-consent-request'
 import {
@@ -166,6 +167,7 @@ export function registerPluginHandlers(
   })
   registerPluginPanelPushHandlers(pluginService)
   registerPluginStatusBarHandlers(pluginService)
+  registerPluginComposerSelectionHandlers(pluginService)
 
   registerLazyIpcHandleGroup(PLUGIN_EDITOR_SAVE_HOOK_IPC_CHANNELS, async (ipc) => {
     const { registerPluginEditorSaveHookHandler } = await import('./plugin-editor-save-hook-ipc')

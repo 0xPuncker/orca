@@ -34,6 +34,10 @@ export function pluginHookParticipants(
       (plugin): plugin is ValidDiscoveredPlugin =>
         !isInvalidDiscoveredPlugin(plugin) &&
         plugin.manifest.main !== undefined &&
+        (event !== 'composer.selection.resolve' ||
+          plugin.manifest.capabilities.some(
+            (capability) => capability.kind === 'composer:write'
+          )) &&
         plugin.manifest.contributes.hooks.some((hook) => hook.event === event) &&
         context.isRuntimeApproved(plugin)
     )
