@@ -1,8 +1,10 @@
 import type Database from '../../../sqlite/sync-database'
 import { parentPort, workerData } from 'node:worker_threads'
+import { runProcessSync } from '@orca/process-host'
 import { ProfileStateSqliteAuthority } from '../profile-state-sqlite-authority'
 import {
   encodeProfileStateWriterError,
+  botHomeRecoveryError,
   ProfileStateWriterError
 } from './profile-state-writer-errors'
 import {
@@ -16,6 +18,9 @@ import {
   forgetCommittedProfileStateDomains,
   profileStateWriterPatching
 } from '../documents/profile-state-patched-domains'
+import { recoverBotHomes } from './bot-home-recovery-worker'
+import { prepareBotHomeRename } from './bot-home-prepare-worker'
+import type { RunNative } from './bot-home-recovery-files'
 
 installWorkerSendLedger('orca-profile-state-writer')
 
@@ -23,6 +28,10 @@ if (!parentPort) {
   throw new Error('Profile state writer requires a worker thread')
 }
 const port = parentPort
+const runNative: RunNative = (program, args, input) => {
+  const result = runProcessSync({ program, args, input, timeoutMs: null })
+  return { status: result.code, stdout: result.stdout }
+}
 const IDLE_SHRINK_MS = 30_000
 const IDLE_FORGET_DOMAINS_MS = 5 * 60_000
 const IDLE_RECLAIM_MIN_FREE_PAGES = 64
@@ -30,6 +39,7 @@ const IDLE_RECLAIM_PAGES = 256
 const LEGACY_VACUUM_MIN_FREE_PAGES = 1024
 const LEGACY_VACUUM_MAX_LIVE_BYTES = 64 * 1024 * 1024
 let authority: ProfileStateSqliteAuthority | undefined
+let profileId: string | undefined
 let busy = false
 let stopping = false
 let previousId = 0
@@ -140,6 +150,43 @@ async function execute(request: ProfileStateWriterRequest): Promise<ProfileState
     throw new Error('Profile state writer is not initialized')
   }
   switch (request.command) {
+    case 'prepare-bot-home-rename':
+      if (request.intent.profileId !== profileId) {
+        throw botHomeRecoveryError('known-failure')
+      }
+      authority.assertCurrentRevision()
+      try {
+        prepareBotHomeRename(
+          request.root,
+          request.helper,
+          request.credentialRoot,
+          request.intent,
+          authority,
+          runNative
+        )
+      } catch {
+        throw botHomeRecoveryError('indeterminate')
+      }
+      break
+    case 'recover-bot-homes':
+      if (request.profileId !== profileId) {
+        throw botHomeRecoveryError('known-failure')
+      }
+      authority.assertCurrentRevision()
+      try {
+        recoverBotHomes(
+          request.root,
+          request.profileId,
+          request.helper,
+          request.credentialRoot,
+          request.records,
+          authority,
+          runNative
+        )
+      } catch {
+        throw botHomeRecoveryError('indeterminate')
+      }
+      break
     case 'write-state':
       forgetCommittedProfileStateDomains()
       authority.writeSerializedState(Buffer.from(request.payload))
@@ -241,6 +288,7 @@ try {
     )
   }
   authority = new ProfileStateSqliteAuthority(initialization.databasePath, initialization.profileId)
+  profileId = initialization.profileId
   authority.initializeFromRevision(initialization.revision)
   reply({ id: 0, ok: true, revision: authority.revision })
   scheduleIdleTrim()

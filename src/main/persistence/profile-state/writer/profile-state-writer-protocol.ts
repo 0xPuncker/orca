@@ -3,6 +3,10 @@ import type { ProfileStateAutomationRunsPatch } from '../automation-runs/profile
 import { isProfileStateAutomationRunsPatch } from '../automation-runs/profile-state-automation-runs-patch-codec'
 import { isRecord } from '../documents/profile-state-document-validation'
 import type { ProfileStateDomainPatch } from '../documents/profile-state-domain-patches'
+import {
+  isBoundBotHomeIntent,
+  type BoundBotFolderRenameIntent
+} from '../../../bots/bot-folder-rename-intent-codec'
 
 export type ProfileStateWriterInitialization = {
   databasePath: string
@@ -10,7 +14,29 @@ export type ProfileStateWriterInitialization = {
   revision: number
 }
 
+export type BotHomeRecoveryRecord = {
+  botId: string
+  workspaceId: string
+  folder: string
+  workspacePath: string
+}
+
 export type ProfileStateWriterCommand =
+  | {
+      command: 'prepare-bot-home-rename'
+      root: string
+      helper: string
+      credentialRoot: string
+      intent: BoundBotFolderRenameIntent
+    }
+  | {
+      command: 'recover-bot-homes'
+      root: string
+      profileId: string
+      helper: string
+      credentialRoot: string
+      records: BotHomeRecoveryRecord[]
+    }
   | { command: 'write-state'; payload: Uint8Array }
   | {
       command: 'write-complete'
@@ -85,6 +111,34 @@ export function isProfileStateWriterRequest(value: unknown): value is ProfileSta
     return false
   }
   switch (value.command) {
+    case 'prepare-bot-home-rename':
+      return (
+        typeof value.root === 'string' &&
+        value.root.length > 0 &&
+        typeof value.helper === 'string' &&
+        value.helper.length > 0 &&
+        typeof value.credentialRoot === 'string' &&
+        value.credentialRoot.length > 0 &&
+        isBoundBotHomeIntent(value.intent)
+      )
+    case 'recover-bot-homes':
+      return (
+        typeof value.root === 'string' &&
+        value.root.length > 0 &&
+        typeof value.profileId === 'string' &&
+        value.profileId.length > 0 &&
+        typeof value.helper === 'string' &&
+        typeof value.credentialRoot === 'string' &&
+        value.credentialRoot.length > 0 &&
+        Array.isArray(value.records) &&
+        value.records.every(
+          (record: unknown) =>
+            isRecord(record) &&
+            ['botId', 'workspaceId', 'folder', 'workspacePath'].every(
+              (key) => typeof record[key] === 'string'
+            )
+        )
+      )
     case 'write-state':
       return value.payload instanceof Uint8Array
     case 'assert-revision':
