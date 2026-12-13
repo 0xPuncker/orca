@@ -1,5 +1,4 @@
 import { useEffect, useMemo } from 'react'
-import { create } from 'zustand'
 import type {
   PluginHostListEntry,
   PluginHostPanel
@@ -15,6 +14,9 @@ import {
   ensurePluginPanelsLoaded,
   type ActivePluginCommand
 } from '../catalog/plugin-contribution-catalog'
+import { usePluginStatusBarStore } from './plugin-status-bar-overrides'
+export { usePluginStatusBarStore } from './plugin-status-bar-overrides'
+import { compactRouterStatus, selectStatusRouter } from './router-status-selection'
 import type { Translate } from '../../../i18n/use-translate'
 
 /** A status bar item of an enabled plugin, with its worker's changes applied. */
@@ -29,11 +31,6 @@ export type ActivePluginStatusBarItem = {
   command: ActivePluginCommand | null
   panelTabKey?: PluginHostPanel['tabKey']
 }
-
-/** Mirrors main's snapshot of `statusBar.update` changes. */
-export const usePluginStatusBarStore = create<{ overrides: PluginStatusBarOverrides }>(() => ({
-  overrides: {}
-}))
 
 let watching = false
 
@@ -58,21 +55,7 @@ export function collectPluginStatusBarItems(
 ): ActivePluginStatusBarItem[] {
   let names: ReadonlyMap<string, string> | undefined
   const livePlugins = plugins.filter(isLivePlugin)
-  const router = ['0xpuncker.0xrouter', 'local.0xrouter']
-    .map((key) =>
-      livePlugins.find(
-        (plugin) =>
-          plugin.pluginKey === key &&
-          plugin.panels.some((panel) => panel.id === '0xrouter') &&
-          plugin.statusBarItems?.some((item) => {
-            const status = { ...item, ...overrides[plugin.pluginKey]?.[item.id] }
-            return (
-              item.id === 'status' && status.visible !== false && !!(status.text || status.icon)
-            )
-          })
-      )
-    )
-    .find((plugin) => plugin !== undefined)
+  const router = selectStatusRouter(livePlugins, overrides)
   return livePlugins.flatMap((plugin) =>
     (plugin.statusBarItems ?? []).flatMap((declared) => {
       const isRouterStatus =
@@ -97,15 +80,24 @@ export function collectPluginStatusBarItems(
       const command = plugin.commands.find((candidate) => candidate.id === declared.command)
       const pluginNames = (names ??= installedPluginDisplayNames(plugins, t))
       const pluginName = pluginNames.get(plugin.pluginKey) ?? plugin.name
+      const display =
+        isRouterStatus && panelTabKey
+          ? compactRouterStatus(item.text, item.tooltip || pluginName)
+          : { text: item.text, tooltip: item.tooltip || pluginName }
       return [
         {
           key: `${plugin.pluginKey}/${declared.id}`,
           pluginName,
-          ...(item.text ? { text: item.text } : {}),
+          ...(display.text ? { text: display.text } : {}),
           ...(item.icon ? { icon: item.icon } : {}),
           alignment: declared.alignment ?? 'right',
-          tone: item.tone ?? 'neutral',
-          tooltip: item.tooltip || pluginName,
+          tone:
+            isRouterStatus &&
+            item.tone === 'success' &&
+            /^0xrouter: (?:off|observe|enforce)$/i.test(item.text ?? '')
+              ? 'neutral'
+              : (item.tone ?? 'neutral'),
+          tooltip: display.tooltip,
           command: command ? fromPlugin(plugin, command, pluginNames) : null,
           ...(panelTabKey ? { panelTabKey } : {})
         }

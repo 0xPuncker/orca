@@ -24,6 +24,7 @@ export const FRAME_EVENTS = {
   pong: 'pong',
   /** frame → host: a modifier chord, so Orca's save shortcut works inside an editor. */
   editorKeydown: 'editor.keydown',
+  statusEscape: 'status.escape',
   /** host → frame: the document, on ready and whenever it changes outside the frame. */
   editorDocument: 'editor.document',
   /** frame → host, once: the editor asked for its document, so `plugin shot` knows it is wired. */

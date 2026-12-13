@@ -4,7 +4,10 @@ import {
   PLUGIN_FRAME_IPC_CHANNEL,
   PLUGIN_FRAME_KEY_CHANNEL
 } from '../../../../../shared/plugins/frames/plugin-frame-guest'
-import { pluginEvent } from '../../../../../shared/plugins/frames/plugin-protocol'
+import {
+  pluginEvent,
+  readPluginEnvelope
+} from '../../../../../shared/plugins/frames/plugin-protocol'
 import { pluginPanelPushSchema } from '../../../../../shared/plugins/workers/plugin-panel-bridge-protocol'
 import {
   createPluginFrameEnvelopeHandler,
@@ -99,10 +102,29 @@ export function usePluginFrameHost(options: {
     }
     if (element instanceof HTMLIFrameElement) {
       const handler = createPluginFrameMessageHandler(hostOptions)
-      window.addEventListener('message', handler)
+      const onMessage = (event: MessageEvent): void => {
+        if (
+          visibleRef.current &&
+          onEscapeRef.current &&
+          event.source &&
+          event.source === getFrameWindow()
+        ) {
+          const envelope = readPluginEnvelope(event.data)
+          if (
+            envelope?.kind === 'evt' &&
+            envelope.event === FRAME_EVENTS.statusEscape &&
+            envelope.payload === null
+          ) {
+            onEscapeRef.current()
+            return
+          }
+        }
+        handler(event)
+      }
+      window.addEventListener('message', onMessage)
       return () => {
         active = false
-        window.removeEventListener('message', handler)
+        window.removeEventListener('message', onMessage)
       }
     }
     // A guest's `ipc-message` can only come from that guest, so the element is the sender check.
