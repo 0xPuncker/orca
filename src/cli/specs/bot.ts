@@ -53,6 +53,13 @@ export const BOT_COMMAND_SPECS: CommandSpec[] = [
     ]
   },
   {
+    path: ['bot', 'group', 'list'],
+    summary: 'List the bot groups on this computer: name, id, thread count and members',
+    usage: 'orca bot group list [--json]',
+    allowedFlags: [...GLOBAL_FLAGS],
+    notes: [...BOT_NOTES]
+  },
+  {
     path: ['bot', 'set'],
     summary: 'Set the model or reasoning effort an existing bot uses',
     usage: 'orca bot set --bot <name> [--model <id>] [--effort <level>] [--json]',
