@@ -227,7 +227,12 @@ export const BOT_METHODS = [
     params: BotAvatarRead,
     handler: async (params, { runtime }) =>
       params.catalogRevision === undefined
-        ? { png: (await runtime.bots.readAvatarImage(params.botId))?.toString('base64') ?? null }
+        ? {
+            png:
+              (await runtime.bots.readAvatarImage(params.botId, { fallback: true }))?.toString(
+                'base64'
+              ) ?? null
+          }
         : runtime.bots.generationRevision(params.botId, params.catalogRevision, params.catalogEpoch)
   }),
   defineMethod({
