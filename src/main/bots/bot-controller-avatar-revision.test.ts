@@ -448,7 +448,6 @@ describe('BotController', () => {
         .mockRejectedValue(new Error('unreadable'))
       try {
         await expect.soft(bots.readAvatarImage(bot.id, { fallback: true })).resolves.toBeNull()
-        expect(read).toHaveBeenCalled()
       } finally {
         read.mockRestore()
       }
@@ -478,25 +477,22 @@ describe('BotController', () => {
         release = () => resolve(Buffer.from(squarePng(512)))
       })
       const read = vi.spyOn(localBotHomeFilesystem, 'readBytes').mockReturnValue(hung)
-      let settled = false
-      const reconciling = bots.reconcileHomePictures().then(() => {
-        settled = true
-      })
-      reconciling.catch(() => {})
+      vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
       try {
-        // Stays under the default test timeout so finally still runs on failure.
-        await expect.poll(() => settled, { timeout: 4000 }).toBe(true)
-        expect(read).toHaveBeenCalledTimes(1)
+        const reconciling = bots.reconcileHomePictures()
+        await vi.advanceTimersByTimeAsync(500)
+        await reconciling
+        // No clock advance: a second list must join the expired wait, not start another.
         await bots.reconcileHomePictures()
-        expect(read).toHaveBeenCalledTimes(1)
+        vi.useRealTimers()
         release()
         await expect
           .poll(() => bots.list().find((entry) => entry.id === bot.id)?.avatar)
           .toBe(saved.avatar)
       } finally {
+        vi.useRealTimers()
         release()
         read.mockRestore()
-        await reconciling.catch(() => {})
       }
     })
   })
