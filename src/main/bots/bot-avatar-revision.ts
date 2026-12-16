@@ -1,6 +1,7 @@
 import { createHash, randomUUID } from 'node:crypto'
-import { lstat } from 'node:fs/promises'
-import { join } from 'node:path'
+import { lstat, realpath } from 'node:fs/promises'
+import { basename, dirname, join } from 'node:path'
+import { crc32 } from 'node:zlib'
 import { z } from 'zod'
 import { lazyZodSchema } from '../../shared/schema/lazy-zod-schema'
 import {
@@ -165,12 +166,53 @@ export async function readFallbackHomeAvatar(
   if (!parsed.success || parsed.data.id !== botId || !isUploadAvatar(parsed.data.avatar)) {
     return null
   }
-  // No hash vouches for these bytes, so a symlink out of the home is not followed.
-  const own = await lstat(join(folder, BOT_AVATAR_FILE)).then(
+  // No hash vouches for these bytes, so neither the home nor the file may be a symlink.
+  if (!(await isOwnFolder(folder)) || !(await isRegularFile(join(folder, BOT_AVATAR_FILE)))) {
+    return null
+  }
+  const bytes = await readHomeAvatarImage(homes, folder)
+  return bytes && hasWholePngChunks(bytes) ? bytes : null
+}
+
+async function isOwnFolder(folder: string): Promise<boolean> {
+  try {
+    const expected = join(await realpath(dirname(folder)), basename(folder))
+    return (
+      normalizeRuntimePathForComparison(await realpath(folder)) ===
+      normalizeRuntimePathForComparison(expected)
+    )
+  } catch {
+    return false
+  }
+}
+
+function isRegularFile(path: string): Promise<boolean> {
+  return lstat(path).then(
     (entry) => entry.isFile(),
     () => false
   )
-  return own ? readHomeAvatarImage(homes, folder) : null
+}
+
+/** Every chunk whole with its checksum, through IEND, so a truncated or half-synced file is refused. */
+function hasWholePngChunks(png: Buffer): boolean {
+  let at = 8
+  let hasImageData = false
+  while (at + 12 <= png.length) {
+    const dataEnd = at + 8 + png.readUInt32BE(at)
+    if (
+      dataEnd + 4 > png.length ||
+      crc32(png.subarray(at + 4, dataEnd)) !== png.readUInt32BE(dataEnd)
+    ) {
+      return false
+    }
+    const type = png.toString('latin1', at + 4, at + 8)
+    if (type === 'IEND') {
+      return hasImageData && dataEnd + 4 === png.length
+    }
+    hasImageData ||= type === 'IDAT'
+    at = dataEnd + 4
+  }
+  return false
 }
 
 async function readHomeAvatarImage(homes: RevisionHomes, folder: string): Promise<Buffer | null> {

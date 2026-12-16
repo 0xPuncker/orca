@@ -17,6 +17,11 @@ import {
 
 // bots.list waits this long for home pictures; a slower disk finishes in the background.
 const RECONCILE_WAIT_MS = 500
+// An unsettled read is abandoned after this, doubling per retry: each one may hold a libuv thread.
+const RECONCILE_EXPIRE_MS = 60_000
+const RECONCILE_MAX_EXPIRE_MS = 60 * 60_000
+
+type HomeRead = { wait: Promise<void>; startedAt: number; expiresAfter: number }
 
 type PictureUpdate = { listed: Bot; next: Bot }
 
@@ -32,7 +37,7 @@ export type BotAvatarRecoveryPaths = {
 }
 
 export class BotAvatarRecovery {
-  private readonly homeReads = new Map<string, Promise<void>>()
+  private readonly homeReads = new Map<string, HomeRead>()
 
   constructor(
     private readonly deps: BotControllerDependencies,
@@ -96,30 +101,44 @@ export class BotAvatarRecovery {
     return null
   }
 
-  // A stuck read is waited on once and never restarted; a slow one still saves when it lands.
+  // A stuck read is waited on once until it expires; a slow one still saves when it lands.
   private boundedReconcile(bot: Bot, workspaces: readonly FolderWorkspace[]): Promise<void> {
     const running = this.homeReads.get(bot.id)
+    let expiresAfter = RECONCILE_EXPIRE_MS
     if (running) {
-      return running
+      if (Date.now() - running.startedAt < running.expiresAfter) {
+        return running.wait
+      }
+      console.warn(
+        `[bots] home picture read for ${bot.id} did not settle in ${running.expiresAfter} ms; retrying`
+      )
+      expiresAfter = Math.min(running.expiresAfter * 2, RECONCILE_MAX_EXPIRE_MS)
     }
+    const read: HomeRead = { wait: Promise.resolve(), startedAt: Date.now(), expiresAfter }
+    this.homeReads.set(bot.id, read)
+    const isCurrent = (): boolean => this.homeReads.get(bot.id) === read
     let timer: ReturnType<typeof setTimeout> | undefined
     const work = this.readPictureUpdate(bot, workspaces)
-      .then((update) => (update ? this.savePictureUpdate(update) : undefined))
+      .then((update) => (update && isCurrent() ? this.savePictureUpdate(update) : undefined))
       .catch((error: unknown) => {
         console.warn('[bots] could not save a home picture', error)
       })
       .finally(() => {
         clearTimeout(timer)
-        this.homeReads.delete(bot.id)
+        if (isCurrent()) {
+          this.homeReads.delete(bot.id)
+        }
       })
-    const bounded = Promise.race([
+    read.wait = Promise.race([
       work,
       new Promise<void>((resolve) => {
-        timer = setTimeout(resolve, RECONCILE_WAIT_MS)
+        timer = setTimeout(() => {
+          console.warn(`[bots] home picture read for ${bot.id} is slow; not waiting for it`)
+          resolve()
+        }, RECONCILE_WAIT_MS)
       })
     ])
-    this.homeReads.set(bot.id, bounded)
-    return bounded
+    return read.wait
   }
 
   private savePictureUpdate({ listed, next }: PictureUpdate): Promise<void> {
