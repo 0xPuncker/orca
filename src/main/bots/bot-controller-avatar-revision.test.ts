@@ -354,15 +354,19 @@ describe('BotController', () => {
         writeFileSync(join(other, BOT_AVATAR_FILE), bytes)
         store.updateFolderWorkspace(bot.folderWorkspaceId, { folderPath: other })
         writeFileSync(join(primary, BOT_AVATAR_FILE), squarePng(512, 8))
-        expect(await bots.readAvatarImage(bot.id)).toEqual(Buffer.from(bytes))
+        expect(await bots.readAvatarImage(bot.id, { fallback: true })).toEqual(Buffer.from(bytes))
 
         writeFileSync(join(other, 'bot.json'), JSON.stringify({ ...manifest, id: 'another-bot' }))
-        expect(await bots.readAvatarImage(bot.id)).toBeNull()
+        expect(await bots.readAvatarImage(bot.id, { fallback: true })).toEqual(
+          Buffer.from(squarePng(512, 8))
+        )
         writeFileSync(
           join(other, 'bot.json'),
           JSON.stringify({ ...manifest, avatar: 'upload:wrong' })
         )
-        expect(await bots.readAvatarImage(bot.id)).toBeNull()
+        expect(await bots.readAvatarImage(bot.id, { fallback: true })).toEqual(
+          Buffer.from(squarePng(512, 8))
+        )
 
         delete manifest.avatarRevision
         delete manifest.avatarRevisionEpoch
@@ -374,7 +378,7 @@ describe('BotController', () => {
           avatarRevision: undefined,
           avatarRevisionEpoch: undefined
         })
-        expect(await bots.readAvatarImage(bot.id)).toEqual(Buffer.from(bytes))
+        expect(await bots.readAvatarImage(bot.id, { fallback: true })).toEqual(Buffer.from(bytes))
         expect(saved.avatar).toBe(manifest.avatar)
       } finally {
         rmSync(other, { recursive: true, force: true })
@@ -401,13 +405,99 @@ describe('BotController', () => {
       try {
         await expect(bots.reconcileHomePictures()).resolves.toBeUndefined()
         expect(bots.list().some((entry) => entry.id === bot.id)).toBe(true)
-        await expect(bots.readAvatarImage(bot.id)).resolves.toBeNull()
+        await expect(bots.readAvatarImage(bot.id, { fallback: true })).resolves.toBeNull()
       } finally {
         read.mockRestore()
       }
       rmSync(join(botsRoot(), bot.folder, BOT_AVATAR_FILE))
       await expect(bots.reconcileHomePictures()).resolves.toBeUndefined()
-      await expect(bots.readAvatarImage(bot.id)).resolves.toBeNull()
+      await expect(bots.readAvatarImage(bot.id, { fallback: true })).resolves.toBeNull()
+    })
+
+    it('falls back to an owned home picture only when it is a readable, valid image', async () => {
+      const bot = await bots.create({ name: 'Boss' })
+      await bots.setAvatarImage(bot.id, squarePng(512))
+      const folder = join(botsRoot(), bot.folder)
+      const imagePath = join(folder, BOT_AVATAR_FILE)
+      const manifestPath = join(folder, 'bot.json')
+      const manifest = JSON.parse(readFileSync(manifestPath, 'utf8'))
+      expect(await bots.readAvatarImage(bot.id, { fallback: true })).toEqual(
+        Buffer.from(squarePng(512))
+      )
+
+      rmSync(imagePath)
+      expect(await bots.readAvatarImage(bot.id, { fallback: true })).toBeNull()
+
+      writeFileSync(imagePath, squarePng(512, 8))
+      expect(await bots.readAvatarImage(bot.id)).toBeNull()
+      expect
+        .soft(await bots.readAvatarImage(bot.id, { fallback: true }))
+        .toEqual(Buffer.from(squarePng(512, 8)))
+      writeFileSync(manifestPath, JSON.stringify({ id: bot.id, avatar: manifest.avatar }))
+      expect(await bots.readAvatarImage(bot.id, { fallback: true })).toEqual(
+        Buffer.from(squarePng(512, 8))
+      )
+      writeFileSync(manifestPath, JSON.stringify(manifest))
+
+      writeFileSync(imagePath, 'not an image')
+      expect(await bots.readAvatarImage(bot.id, { fallback: true })).toBeNull()
+
+      writeFileSync(imagePath, squarePng(512, 8))
+      const read = vi
+        .spyOn(localBotHomeFilesystem, 'readBytes')
+        .mockRejectedValue(new Error('unreadable'))
+      try {
+        await expect.soft(bots.readAvatarImage(bot.id, { fallback: true })).resolves.toBeNull()
+        expect(read).toHaveBeenCalled()
+      } finally {
+        read.mockRestore()
+      }
+
+      writeFileSync(manifestPath, JSON.stringify({ ...manifest, id: 'another-bot' }))
+      expect(await bots.readAvatarImage(bot.id, { fallback: true })).toBeNull()
+      writeFileSync(manifestPath, JSON.stringify({ ...manifest, avatar: mascotAvatar('A1') }))
+      expect(await bots.readAvatarImage(bot.id, { fallback: true })).toBeNull()
+    })
+
+    it('finishes reconciling home pictures when an avatar read never settles', async () => {
+      const bot = await bots.create({ name: 'Boss' })
+      const saved = await bots.setAvatarImage(bot.id, squarePng(512))
+      const manifestPath = join(botsRoot(), bot.folder, 'bot.json')
+      const manifest = JSON.parse(readFileSync(manifestPath, 'utf8'))
+      delete manifest.avatarRevision
+      delete manifest.avatarRevisionEpoch
+      writeFileSync(manifestPath, JSON.stringify(manifest))
+      store.saveBot({
+        ...bot,
+        avatar: null,
+        avatarRevision: undefined,
+        avatarRevisionEpoch: undefined
+      })
+      let release = (): void => {}
+      const hung = new Promise<Buffer>((resolve) => {
+        release = () => resolve(Buffer.from(squarePng(512)))
+      })
+      const read = vi.spyOn(localBotHomeFilesystem, 'readBytes').mockReturnValue(hung)
+      let settled = false
+      const reconciling = bots.reconcileHomePictures().then(() => {
+        settled = true
+      })
+      reconciling.catch(() => {})
+      try {
+        // Stays under the default test timeout so finally still runs on failure.
+        await expect.poll(() => settled, { timeout: 4000 }).toBe(true)
+        expect(read).toHaveBeenCalledTimes(1)
+        await bots.reconcileHomePictures()
+        expect(read).toHaveBeenCalledTimes(1)
+        release()
+        await expect
+          .poll(() => bots.list().find((entry) => entry.id === bot.id)?.avatar)
+          .toBe(saved.avatar)
+      } finally {
+        release()
+        read.mockRestore()
+        await reconciling.catch(() => {})
+      }
     })
   })
 })
