@@ -279,8 +279,8 @@ export class BotController {
     })
   }
 
-  readonly readAvatarImage = (botId: string): Promise<Buffer | null> =>
-    this.avatarRecovery.readAvatarImage(botId)
+  readonly readAvatarImage: BotAvatarRecovery['readAvatarImage'] = (...args) =>
+    this.avatarRecovery.readAvatarImage(...args)
   readonly reconcileHomePictures = (): Promise<void> => this.avatarRecovery.reconcileHomePictures()
 
   /** Not a user edit: the Chat module names that person's Home Chat and its agent. Throws

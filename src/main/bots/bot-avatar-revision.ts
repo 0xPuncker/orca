@@ -1,5 +1,7 @@
 import { createHash, randomUUID } from 'node:crypto'
-import { join } from 'node:path'
+import { lstat, realpath } from 'node:fs/promises'
+import { basename, dirname, join } from 'node:path'
+import { crc32 } from 'node:zlib'
 import { z } from 'zod'
 import { lazyZodSchema } from '../../shared/schema/lazy-zod-schema'
 import {
@@ -38,6 +40,9 @@ const homePicture = lazyZodSchema(() =>
     avatarRevisionEpoch: z.uuid().optional()
   })
 )
+
+// Looser than homePicture: backups and syncs write a bot.json without `members`.
+const homeOwner = lazyZodSchema(() => z.object({ id: z.string(), avatar: z.string() }))
 
 export async function readBotHomePicture(homes: RevisionHomes, bot: Bot): Promise<HomePicture> {
   const path = join(botHomeFolder(bot, homes.botsRoot()), 'bot.json')
@@ -136,17 +141,88 @@ export async function readHomeUpload(
   ) {
     return null
   }
+  const bytes = await readHomeAvatarImage(homes, folder)
+  if (!bytes) {
+    return null
+  }
+  const version = createHash('sha256').update(bytes).digest('hex').slice(0, 16)
+  return parsed.data.avatar === uploadAvatar(version) ? { avatar: parsed.data.avatar, bytes } : null
+}
+
+/** The home's own avatar.png when its manifest names an upload whose exact bytes are gone. */
+export async function readFallbackHomeAvatar(
+  homes: RevisionHomes,
+  botId: string,
+  folder: string
+): Promise<Buffer | null> {
+  const text = await homes.filesystem.readText(join(folder, 'bot.json')).catch(() => null)
+  let record: unknown
+  try {
+    record = JSON.parse(text ?? 'null')
+  } catch {
+    return null
+  }
+  const parsed = homeOwner.safeParse(record)
+  if (!parsed.success || parsed.data.id !== botId || !isUploadAvatar(parsed.data.avatar)) {
+    return null
+  }
+  // No hash vouches for these bytes, so neither the home nor the file may be a symlink.
+  if (!(await isOwnFolder(folder)) || !(await isRegularFile(join(folder, BOT_AVATAR_FILE)))) {
+    return null
+  }
+  const bytes = await readHomeAvatarImage(homes, folder)
+  return bytes && hasWholePngChunks(bytes) ? bytes : null
+}
+
+async function isOwnFolder(folder: string): Promise<boolean> {
+  try {
+    const expected = join(await realpath(dirname(folder)), basename(folder))
+    return (
+      normalizeRuntimePathForComparison(await realpath(folder)) ===
+      normalizeRuntimePathForComparison(expected)
+    )
+  } catch {
+    return false
+  }
+}
+
+function isRegularFile(path: string): Promise<boolean> {
+  return lstat(path).then(
+    (entry) => entry.isFile(),
+    () => false
+  )
+}
+
+/** Every chunk whole with its checksum, through IEND, so a truncated or half-synced file is refused. */
+function hasWholePngChunks(png: Buffer): boolean {
+  let at = 8
+  let hasImageData = false
+  while (at + 12 <= png.length) {
+    const dataEnd = at + 8 + png.readUInt32BE(at)
+    if (
+      dataEnd + 4 > png.length ||
+      crc32(png.subarray(at + 4, dataEnd)) !== png.readUInt32BE(dataEnd)
+    ) {
+      return false
+    }
+    const type = png.toString('latin1', at + 4, at + 8)
+    if (type === 'IEND') {
+      return hasImageData && dataEnd + 4 === png.length
+    }
+    hasImageData ||= type === 'IDAT'
+    at = dataEnd + 4
+  }
+  return false
+}
+
+async function readHomeAvatarImage(homes: RevisionHomes, folder: string): Promise<Buffer | null> {
   const imagePath = join(folder, BOT_AVATAR_FILE)
   const stat = await homes.filesystem.statFile(imagePath).catch(() => null)
   if (!stat || stat.size > MAX_BOT_AVATAR_BYTES) {
     return null
   }
   const bytes = await homes.filesystem.readBytes(imagePath).catch(() => null)
-  if (!bytes || !isBotAvatarImage(bytes)) {
-    return null
-  }
-  const version = createHash('sha256').update(bytes).digest('hex').slice(0, 16)
-  return parsed.data.avatar === uploadAvatar(version) ? { avatar: parsed.data.avatar, bytes } : null
+  return bytes && isBotAvatarImage(bytes) ? bytes : null
 }
 
 export function knownBotPicture(home: HomePicture): Bot {
