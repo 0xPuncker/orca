@@ -1,4 +1,5 @@
 import type { Bot } from '../../shared/bot-types'
+import type { BotGroup } from '../../shared/bots/bot-group'
 import {
   BOT_ROSTER_COMMANDS,
   type BotRosterClient,
@@ -185,5 +186,27 @@ export const BOT_HANDLERS: Record<string, CommandHandler> = {
             BOT_ROSTER_COMMANDS
           ].join('\n\n')
     })
+  },
+  'bot group list': async ({ client, json }) => {
+    const [groups, { result: bots }] = await Promise.all([
+      client.call<{ groups: BotGroup[] }>('bots.groups.list'),
+      callBots<BotsListResult>(client, 'bots.list')
+    ])
+    const nameOf = new Map(bots.bots.map((bot) => [bot.id, bot.name]))
+    printResult(groups, json, (value) =>
+      value.groups.length === 0
+        ? 'No bot groups.'
+        : value.groups
+            .map((group) =>
+              [
+                `${group.name}  id: ${group.id}  threads: ${group.threads?.length ?? 0}`,
+                `  members: ${group.members.map((member) => nameOf.get(member.botId) ?? member.botId).join(', ') || 'none'}`,
+                ...(group.remoteMembers?.length
+                  ? [`  remote members: ${group.remoteMembers.length}`]
+                  : [])
+              ].join('\n')
+            )
+            .join('\n\n')
+    )
   }
 }
