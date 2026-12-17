@@ -1,5 +1,5 @@
 name: Develop sync and macOS build
-# Fork-only: rebase `develop` onto upstream main, build an unsigned macOS arm64 app
+# Fork-only: rebase `develop` onto upstream main when it applies cleanly, build an unsigned macOS arm64 app
 # that installs beside the official one (ORCA_CUSTOM_BUILD=1), publish it as a release.
 on:
   # Schedule and manual dispatch fire only once this file is on the default branch;
@@ -48,27 +48,35 @@ jobs:
           git remote add upstream "$UPSTREAM_URL"
           git fetch --no-tags upstream main
           before="$(git rev-parse HEAD)"
+          base=upstream/main
           if git merge-base --is-ancestor upstream/main HEAD; then
             echo "develop already contains upstream/main; nothing to rebase."
           else
             git config user.name 'github-actions[bot]'
             git config user.email '41898299+github-actions[bot]@users.noreply.github.com'
-            # Never auto-resolve: a conflict needs a human rebase of the custom commits.
-            if ! git rebase upstream/main; then
-              git diff --name-only --diff-filter=U | sed 's/^/::error::Rebase conflict in /'
-              git rebase --abort
-              echo "::error::develop no longer rebases cleanly onto upstream main; rebase it by hand."
-              exit 1
+            if git rebase upstream/main; then
+              # GITHUB_TOKEN cannot push commits that change .github/workflows; such pushes fail here.
+              git push --force-with-lease="$BRANCH:$before" origin "HEAD:$BRANCH"
+            else
+              conflicts="$(git diff --name-only --diff-filter=U)"
+              git rebase --abort || true
+              if [[ -z "$conflicts" ]]; then
+                echo "::error::git rebase failed without a merge conflict; see the log."
+                exit 1
+              fi
+              # Never auto-resolve; a pending human rebase must not block releases of develop.
+              sed 's/^/::warning::Rebase conflict in /' <<<"$conflicts"
+              echo "::warning::develop no longer rebases cleanly onto upstream main; building develop as is. Rebase it by hand."
+              test "$(git rev-parse HEAD)" = "$before"
+              base="$(git merge-base upstream/main HEAD)"
             fi
-            # GITHUB_TOKEN cannot push commits that change .github/workflows; such pushes fail here.
-            git push --force-with-lease="$BRANCH:$before" origin "HEAD:$BRANCH"
           fi
-          echo "Custom commits on top of upstream main:"
-          git log --oneline upstream/main..HEAD
+          echo "Custom commits on top of $(git rev-parse --short=7 "$base"):"
+          git log --oneline "$base..HEAD"
           {
             echo "sha=$(git rev-parse HEAD)"
             echo "short=$(git rev-parse --short=7 HEAD)"
-            echo "upstream_version=$(git show upstream/main:package.json | node -p 'JSON.parse(require("fs").readFileSync(0, "utf8")).version')"
+            echo "upstream_version=$(git show "$base:package.json" | node -p 'JSON.parse(require("fs").readFileSync(0, "utf8")).version')"
           } >>"$GITHUB_OUTPUT"
 
   build-mac:
