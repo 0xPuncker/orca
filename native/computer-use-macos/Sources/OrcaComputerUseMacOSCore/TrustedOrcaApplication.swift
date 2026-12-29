@@ -3,9 +3,11 @@ public enum TrustedOrcaApplication {
     public static func isTrusted(bundleId: String) -> Bool {
         // Why: `pnpm dev` launches as `com.stablyai.orca.dev` and per-worktree wrapper apps use
         // `com.stablyai.orca.dev.<name>`; the sidecar peer check must authorize both (#26498).
+        // The fork custom build (ORCA_CUSTOM_BUILD) ships as exactly `io.github.0xpuncker.orcadev`.
         bundleId == "com.stablyai.orca" ||
             bundleId == "com.stablyai.orca.dev" ||
             bundleId.hasPrefix("com.stablyai.orca.dev.") ||
+            bundleId == "io.github.0xpuncker.orcadev" ||
             bundleId == "com.github.Electron"
     }
 }
